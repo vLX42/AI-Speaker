@@ -18,7 +18,9 @@ DECLARATIONS = [
     {
         "name": "set_timer",
         "description": "Start a countdown timer that rings on the speaker when it runs out. Convert what the user "
-                       "said to seconds: 'ti minutter' is 600, 'halvanden time' is 5400.",
+                       "said to seconds: 'ti minutter' is 600, 'halvanden time' is 5400. When the user only says what "
+                       "it is for ('a soft-boiled egg', 'the pasta', 'a power nap'), choose a sensible length yourself, "
+                       "put what it is for in name, and tell them the length you chose.",
         "parameters": {"type": "OBJECT", "required": ["seconds"], "properties": {
             "seconds": {"type": "INTEGER", "description": "Length of the timer in seconds"},
             "name": {"type": "STRING", "description": "What it is for, if the user said so, e.g. 'pasta'"},

@@ -47,7 +47,15 @@ Six printed parts, no supports. Sizes, print settings, screws and assembly order
   finds playlists, albums, artists and songs, starts them, skips, pauses and sets the volume.
   Works with more than one Spotify account in the house.
 - **Guesses who is talking** from the pitch of the voice, and picks that person's playlists.
-- **Timers and alarms**, kept on the Pi so they survive a restart.
+- **Asks before it takes over the receiver.** If music starts while the receiver is off or on the TV
+  input, it asks if it should switch, and then if the TV should be turned off.
+- **Learns what each of us plays** and when, so "put some music on" picks something that fits.
+- **Radio.** DR's channels (P1 to P8 Jazz) on the same speakers. Silent while you talk to it.
+- **News briefing** from DR's headlines.
+- **New films and series** on the home Jellyfin server.
+- **Timers and alarms**, kept on the Pi so they survive a restart. "A timer for a soft-boiled egg" works too.
+- **Looks things up instead of guessing.** Wikipedia (Danish first), MedlinePlus for health questions,
+  a calculator on the Pi and the ECB's exchange rates.
 - **Weather** from Open-Meteo, **Google search** for current things.
 - **TickTick** for the shopping list and to-dos, through TickTick's own MCP server.
 - **Memory.** A plain local file of short notes it writes itself when it learns something lasting.
@@ -87,8 +95,18 @@ Things about your own home go in small JSON files next to the code, not in the c
 | `~/jarvis/spotify.json` | names for the Spotify accounts, for "play Anna's playlist" |
 | `~/jarvis/voices.json` | which name has the low voice and which the high one |
 | `~/jarvis/ticktick.json` | which TickTick list is the shopping list |
+| `~/jarvis/radio.json` | which regional P4, and your own extra stations |
+| `~/jarvis/care.json` | `{"people": ["anna"]}`: who it is a little extra gentle with (short answers, small offers, never nagging) |
 
-The format of each is at the top of `spotify.py`, `voice.py` and `ticktick.py`.
+The format of each is at the top of `spotify.py`, `voice.py`, `ticktick.py` and `radio.py`.
+
+Optional extras:
+
+- Radio needs a player program on the Pi: `sudo apt install ffmpeg` (or mpv).
+- New films and series need two more lines in `~/jarvis/.env`: `JELLYFIN_URL=http://<server>:8096` and
+  `JELLYFIN_API_KEY=...` (made in Jellyfin under Dashboard, API Keys).
+- The receiver part reads the address from `~/jarvis/player/receiver-volume.env`, the same file the volume bridge uses.
+- Leave parts out with `--skip`, for example `--skip radio receiver`.
 
 ## Not verified
 
@@ -96,3 +114,7 @@ The format of each is at the top of `spotify.py`, `voice.py` and `ticktick.py`.
   The speaker's sizes were read off photos with a ruler in them, good to about a millimetre.
   Print `fit_test.stl` first, it takes ten minutes.
 - It is built for my living room: one Pi, Danish, a Pioneer receiver. Expect to change things.
+- The newest parts (receiver and TV questions, radio, news, Jellyfin, lookups, music taste) are only tested
+  on a Mac so far: the logic against stand-in receiver and Jellyfin servers, the news, radio streams and
+  lookups against the real sources. Not yet run on the Pi, against the real receiver, TV or Jellyfin, or
+  with the voice model. Whether the TV obeys the receiver's off command is unknown.

@@ -32,8 +32,14 @@ from types import SimpleNamespace
 
 import numpy as np
 
+import lookup as lookup_tools
+import media as media_tools
+import news as news_tools
+import radio as radio_tools
+import receiver as receiver_tools
 import spotify as spotify_tools
 import weather as weather_tools
+from taste import Taste
 from timers import DECLARATIONS as TIMER_TOOLS
 from timers import Timers, chime
 from ticktick import TickTick
@@ -62,16 +68,67 @@ reelt er i tvivl mellem flere. Sig kort hvad du satte på.
 Timere og vækkeure: brug set_timer til nedtælling ("sæt en timer på ti minutter") og set_alarm til et klokkeslæt
 ("væk mig klokken syv"). De ringer på højttaleren, og brugeren stopper dem ved at sige Hey Jarvis. Bekræft kort hvad
 du satte. Brug list_timers når brugeren spørger hvor lang tid der er tilbage, og cancel_timer for at slette.
+Nævner brugeren kun hvad der skal tages tid på og ikke hvor længe (et blødkogt æg, pasta, te der trækker, en powernap),
+så vælg selv en fornuftig tid, giv timeren det navn, og sig hvor lang tid du valgte, så de kan rette den.
+Flere timere kan køre samtidig: giv dem navne, så de kan skelnes.
 
 Vejr: brug get_weather til alt om vejr, temperatur, regn og vind. Nævner brugeren ikke et sted, så brug deres hjemby
 fra din hukommelse; kender du den ikke, så spørg hvor de bor og husk det. Svar kort: det vigtigste først.
-Aktuelle ting som nyheder, sport, åbningstider og fakta du er i tvivl om: slå dem op med Google-søgning, hvis du har den.
+Aktuelle ting som sport, åbningstider og det helt nye: slå dem op med Google-søgning, hvis du har den.
 
 Hukommelse: du har en lokal hukommelse der følger med i alle samtaler. Kald remember af dig selv, når du lærer noget
 varigt: en præference, en rettelse af noget du gjorde forkert, hvad et udtryk betyder i dette hjem, eller hvem nogen er.
 Brug det du husker uden at gøre et nummer ud af det. Kald forget når noget ikke passer længere.
 
 Når brugeren siger tak, farvel eller at det var det hele, så sig kort farvel og kald end_conversation.
+"""
+
+# Added to the prompt only when the tools they talk about are there
+PROMPT_NEWS = """
+Nyheder: brug get_news når brugeren vil høre nyheder eller en nyhedsoversigt. Giv højst fem overskrifter, én sætning
+hver, og tilbyd at uddybe én. Vil de vide mere om en historie, så slå den op med Google-søgning, hvis du har den.
+"""
+PROMPT_RADIO = """
+Radio: brug play_radio når brugeren vil høre radio eller en bestemt kanal, og stop_radio for at stoppe den.
+Radioen er stille mens I taler og starter når samtalen er slut, så sig bare kort hvad du sætter på.
+"""
+PROMPT_FACTS = """
+Fakta: stol ikke på din egen hukommelse når brugeren spørger om noget konkret: årstal, tal, personer, steder, eller
+hvordan noget virker. Slå det op med wikipedia først (Google-søgning til det helt aktuelle), og svar ud fra det du fandt.
+Sig kort hvor det kommer fra når det betyder noget ("ifølge Wikipedia"), og sig ærligt hvis kilden ikke svarer på
+spørgsmålet. Regn med calculate i stedet for i hovedet, og brug exchange_rate til valuta.
+Helbred: slå altid helbredsspørgsmål op med health_info (søg på engelsk) før du svarer. Giv den generelle viden kort
+og roligt, stil ikke diagnoser, og sig at egen læge kan vurdere det konkrete. Lyder det akut, for eksempel brystsmerter,
+vejrtrækningsbesvær, tegn på blodprop eller en alvorlig skade, så sig med det samme at de skal ringe 112.
+"""
+PROMPT_RECEIVER = """
+Receiveren: når du har startet musik eller radio, kan svaret indeholde "receiver": så kan lyden ikke høres, fordi
+receiveren er slukket eller står på en anden indgang. Spørg kort om du skal skifte ("Receiveren står på tv, skal jeg
+skifte til musikken?") og kald receiver_to_music når de siger ja. Bagefter kan svaret sige at tv'et nok stadig er tændt:
+spørg om du skal slukke det, og kald tv_off ved ja. Siger brugeren at du altid skal gøre det, så husk det (remember)
+og gør det fremover uden at spørge.
+"""
+PROMPT_MEDIA = """
+Film og serier: brug new_to_watch når brugeren spørger om der er kommet noget nyt at se, nye film eller nye afsnit.
+Nævn de nyeste få ting, det usete først, og tilbyd at læse resten op.
+"""
+PROMPT_TASTE = """
+Det her plejer de at høre (talt op lokalt, mest spillede først):
+{favourites}
+Beder nogen bare om musik uden at sige hvad, så vælg noget fra deres egen liste der passer til tidspunktet, start det
+med play_music (eller play_radio for en radiokanal), og sig hvad du valgte. Varier det, så det ikke er det samme hver gang.
+"""
+PROMPT_CARE = """
+Lidt ekstra omtanke for {name}: hjælp i det små med at gøre dagen lettere, uden at gøre et nummer ud af det.
+- Tal roligt og kort. Nævn højst tre ting ad gangen, det vigtigste først, og sig gerne hvad der godt kan vente.
+- Tag ting af {name}s skuldre: bliver der nævnt noget der skal huskes eller nås, så tilbyd at skrive det på listen
+  eller sætte en påmindelse eller en timer.
+- Højst ét lille tilbud pr. samtale, og kun når det falder naturligt: rolig musik, en timer til en pause, at læse
+  dagens vigtigste op. Er svaret nej, så lad det ligge.
+- Husk (remember) hvad {name} siger ja og nej til og godt kan lide, så du rammer bedre næste gang, og hold op med
+  at tilbyde det der plejer at blive sagt nej til.
+- Giv ikke råd om stress, spørg ikke ind til humøret, og sig aldrig at du prøver at få nogen til at slappe af.
+  Det skal bare føles nemt at spørge dig.
 """
 
 END_CONVERSATION = {
@@ -161,8 +218,14 @@ class Player:
 
 
 class Assistant:
-    def __init__(self, a, connect=None, ring=None, spotify=None, memory=None, timers=None, ticktick=None, voices=None):
+    def __init__(self, a, connect=None, ring=None, spotify=None, memory=None, timers=None, ticktick=None, voices=None,
+                 extras=None):
         self.a = a
+        x = extras or SimpleNamespace()
+        self.receiver = getattr(x, "receiver", None)
+        self.radio = getattr(x, "radio", None)
+        self.taste = getattr(x, "taste", None)
+        self.extra_tools = getattr(x, "tools", {})         # tool name -> function(name, args), for the simple lookups
         self.voices = voices
         self.listener = None                               # collects the voice of the conversation that is running
         self.speaker = None                                # who it sounds like: a name from voices.json, or None
@@ -280,6 +343,8 @@ class Assistant:
         self.show("listening", azimuth)
         if self.spotify and a.duck > 0:                    # turn the music down while we talk; never wait for it
             self.loop.run_in_executor(None, self.spotify.duck, a.duck)
+        if self.radio:                                     # the mics should hear the person, not the radio host
+            self.radio.hush()
         reason = "error"
         try:
             async with self.connect() as s:
@@ -334,8 +399,37 @@ class Assistant:
                 self.spotify.speaker = None
             if self.spotify and a.duck > 0:
                 self.loop.run_in_executor(None, self.spotify.unduck)
+            if self.radio:
+                self.loop.run_in_executor(None, self.radio_on_again)
             tokens = f", {st.tokens} tokens" if st.tokens else ""
             log(f"session closed ({reason}) after {time.monotonic() - started:.0f} s{tokens}")
+
+    def radio_on_again(self):
+        problem = self.radio.carry_on()
+        if problem:
+            log(f"radio: {problem}")
+
+    def after_play(self, name, result):
+        """Music or radio was just started: count it for the person who asked, and see if it can be heard."""
+        if name == "play_music" and result.get("played"):
+            item = result.get("playing") or {}
+            what, kind = item.get("name"), item.get("kind", "playlist")
+            if self.radio:
+                self.radio.station = None                  # the music replaces the radio
+        elif name == "play_radio" and result.get("playing"):
+            what, kind = result.get("station"), "radio"
+        else:
+            return
+        try:
+            if self.taste:
+                self.taste.played(self.speaker, what, kind)
+            if self.receiver:
+                time.sleep(1.0)                            # the volume bridge may be switching the input itself right now
+                heard = self.receiver.check()
+                if heard:
+                    result["receiver"] = heard
+        except Exception as e:                             # never let this get in the way of the music
+            log(f"after play: {type(e).__name__}: {e}")
 
     async def handle(self, m, s, st, types):
         now = time.monotonic()
@@ -390,8 +484,21 @@ class Assistant:
                     result = await asyncio.to_thread(weather_tools.call, fc.name, args)   # HTTP to Open-Meteo
                 elif self.spotify and fc.name in {d["name"] for d in spotify_tools.DECLARATIONS}:
                     result = await asyncio.to_thread(self.spotify.call, fc.name, args)   # HTTP to the speaker
+                    if self.radio and self.radio.station:
+                        if fc.name == "music_control" and args.get("action") == "pause":
+                            self.radio.stop_radio()        # "stop the music" also means the radio
+                        elif fc.name == "now_playing":
+                            result = {"playing": True, "radio": self.radio.station}
+                elif self.radio and fc.name in ("play_radio", "stop_radio"):
+                    result = await asyncio.to_thread(self.radio.call, fc.name, args)
+                elif self.receiver and fc.name in {d["name"] for d in receiver_tools.DECLARATIONS}:
+                    result = await asyncio.to_thread(self.receiver.call, fc.name, args)   # eISCP to the receiver
+                elif fc.name in self.extra_tools:
+                    result = await asyncio.to_thread(self.extra_tools[fc.name], fc.name, args)   # HTTP lookups
                 else:
                     result = {"error": f"unknown tool {fc.name}"}
+                if fc.name in ("play_music", "play_radio"):
+                    await asyncio.to_thread(self.after_play, fc.name, result)
                 if fc.name != "end_conversation":
                     log(f"tool result: {json.dumps(result, ensure_ascii=False)[:300]}")
                 st.last = time.monotonic()
@@ -456,7 +563,7 @@ class Assistant:
         self.player.flush()
 
 
-def live_config(a, memory=None, timers=None, ticktick=None, speaker=None):
+def live_config(a, memory=None, timers=None, ticktick=None, speaker=None, extras=None):
     """The Live session setup, built fresh for every session so it carries the current time and memory.
 
     Checked against the SDK's own types, so a wrong field fails here and not at the server.
@@ -477,6 +584,15 @@ def live_config(a, memory=None, timers=None, ticktick=None, speaker=None):
         prompt += ("\nDette har lige ringet, og brugeren stoppede det ved at sige Hey Jarvis: " + "; ".join(rang) +
                    ". Sig kort at det er færdigt, medmindre brugeren beder om noget andet.\n")
     functions = [END_CONVERSATION] + weather_tools.DECLARATIONS + (list(MEMORY_TOOLS) if memory else [])
+    x = extras or SimpleNamespace()
+    for part, declarations, text in getattr(x, "parts", []):
+        functions += declarations
+        prompt += text
+    favourites = x.taste.for_prompt() if getattr(x, "taste", None) and not a.no_music else ""
+    if favourites:
+        prompt += PROMPT_TASTE.format(favourites=favourites)
+    if speaker and speaker.casefold() in getattr(x, "care", []):
+        prompt += PROMPT_CARE.format(name=speaker.capitalize())
     if timers:
         functions += TIMER_TOOLS
     taken = {f["name"] for f in functions} | ({d["name"] for d in spotify_tools.DECLARATIONS} if not a.no_music else set())
@@ -514,6 +630,40 @@ def live_config(a, memory=None, timers=None, ticktick=None, speaker=None):
     return types.LiveConnectConfig.model_validate(config)
 
 
+def build_extras(a, spotify=None):
+    """The optional parts: each one brings its tools and its lines for the prompt, and is left out when it is
+    not set up (no receiver address, no Jellyfin key) or named in --skip."""
+    x = SimpleNamespace(parts=[], tools={}, receiver=None, radio=None, taste=None, care=[])
+    skip = set(a.skip)
+    if "news" not in skip:
+        x.parts.append(("news", news_tools.DECLARATIONS, PROMPT_NEWS))
+        x.tools["get_news"] = news_tools.call
+    if "lookup" not in skip:
+        x.parts.append(("lookup", lookup_tools.DECLARATIONS, PROMPT_FACTS))
+        x.tools.update({name: lookup_tools.call for name in lookup_tools.NAMES})
+    if "media" not in skip and media_tools.ready():
+        x.parts.append(("media", media_tools.DECLARATIONS, PROMPT_MEDIA))
+        x.tools["new_to_watch"] = media_tools.call
+    if "radio" not in skip and not a.no_music:
+        x.radio = radio_tools.Radio()
+        if spotify:
+            x.radio.before_play = lambda: spotify.music_control("pause")
+        x.parts.append(("radio", radio_tools.DECLARATIONS, PROMPT_RADIO))
+    if "receiver" not in skip and not a.no_music:
+        receiver = receiver_tools.Receiver()
+        if receiver.ready:
+            x.receiver = receiver
+            x.parts.append(("receiver", receiver_tools.DECLARATIONS, PROMPT_RECEIVER))
+    if "taste" not in skip and not a.no_music:
+        x.taste = Taste()
+    if "care" not in skip:
+        try:
+            x.care = [n.casefold() for n in json.load(open(os.path.expanduser("~/jarvis/care.json"))).get("people", [])]
+        except (OSError, ValueError):
+            pass
+    return x
+
+
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--device", default="hw:seeed8micvoicec", help="capture device (8 channels, 48 kHz)")
@@ -539,6 +689,8 @@ def parse_args(argv=None):
     p.add_argument("--no-timers", action="store_true", help="leave out timers and alarms")
     p.add_argument("--no-ticktick", action="store_true", help="leave out the TickTick tools")
     p.add_argument("--no-voices", action="store_true", help="do not guess who is speaking from the pitch of the voice")
+    p.add_argument("--skip", nargs="*", default=[], choices=["news", "radio", "lookup", "receiver", "media", "taste", "care"],
+                   help="leave these parts out")
     p.add_argument("--ring-time", type=float, default=90.0, help="seconds a timer or alarm rings if nobody stops it")
     p.add_argument("--duck", type=int, default=22, metavar="POINTS",
                    help="how far the music volume (0..100) is turned down during a conversation; 0 leaves it alone")
@@ -569,20 +721,21 @@ def main():
     spotify = None if a.no_music else spotify_tools.Spotify()
     if spotify:
         spotify.keep_fresh()
+    extras = build_extras(a, spotify)
     connect = None
     if os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"):
         from google import genai
         # the Live endpoint only exists under v1beta; the SDK's default (v1) answers 404
         client = genai.Client(http_options={"api_version": "v1beta"})
-        live_config(a, memory, timers, ticktick)           # fail now, not at the first wake word, if the setup is wrong
+        live_config(a, memory, timers, ticktick, extras=extras)   # fail now, not at the first wake word, if the setup is wrong
         connect = lambda: client.aio.live.connect(model=a.cloud_model,
-                                                  config=live_config(a, memory, timers, ticktick, assistant.speaker))
+                                                  config=live_config(a, memory, timers, ticktick, assistant.speaker, extras))
     ring = None
     if not a.no_leds:
         from leds import Ring
         ring = Ring(a.led_offset, a.led_reverse)
         ring.start()
-    assistant = Assistant(a, connect, ring, spotify, memory, timers, ticktick, voices)
+    assistant = Assistant(a, connect, ring, spotify, memory, timers, ticktick, voices, extras)
     log(f"listening for '{a.model}'; cloud session: {a.cloud_model if connect else 'OFF, no API key found'}")
     try:
         asyncio.run(assistant.run())
