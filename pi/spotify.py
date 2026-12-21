@@ -278,15 +278,18 @@ class Spotify:
             s += 0.03 if p["by"] == user else 0.0          # the user's own playlists win ties
             if p["uri"] not in best or s > best[p["uri"]][0]:
                 best[p["uri"]] = (s, p)
-        ranked = sorted(best.values(), key=lambda x: -x[0])[:limit]
+        ranked = sorted(best.values(), key=lambda x: (norm(x[1]["name"]) != norm(query), -x[0]))[:limit]   # the exact name first
         return [dict(p, score=round(min(s, 1.0), 2)) for s, p in ranked if s >= 0.6]
 
     @staticmethod
-    def clear(hits):
-        """The top hit, when it is good enough to act on without asking."""
+    def clear(query, hits):
+        """The top hit, when it is good enough to act on without asking. The exact name always is, however many
+        others look like it."""
         if not hits:
             return None
         top = hits[0]
+        if norm(top["name"]) == norm(query):
+            return top
         ok = top["score"] >= 0.75 and (len(hits) == 1 or top["score"] - hits[1]["score"] >= 0.08
                                        or norm(hits[1]["name"]) == norm(top["name"]))
         return top if ok else None
@@ -302,6 +305,16 @@ class Spotify:
         lists = [p for p in self.library(user) or [] if p["kind"] == "playlist" and p["by"] != "spotify"]
         names = [p["name"] for p in lists if p["by"] == user] + [p["name"] for p in lists if p["by"] != user]
         return list(dict.fromkeys(names))[:limit]
+
+    def vocabulary(self, limit=80):
+        """Names worth listening for, for the speech recognition: artists, the person's own playlists, then albums,
+        from the library of whoever is speaking (else the active account's)."""
+        user = self.cfg["accounts"].get(self.speaker or "") or (max(self.cache, key=lambda u: self.cache[u].get("seen", 0)) if self.cache else None)
+        items = self.library(user) or [] if user else []
+        names = ([p["name"] for p in items if p["kind"] == "artist"]
+                 + [p["name"] for p in items if p["kind"] == "playlist" and p["by"] == user]
+                 + [p["name"] for p in items if p["kind"] == "album"])
+        return [n for n in dict.fromkeys(names) if norm(n) and len(n) <= 60][:limit]
 
     # ---- all of Spotify, through the official Web API with the user's own developer app
 
@@ -388,13 +401,13 @@ class Spotify:
         if user is None:
             return {"error": label}
         hits = hits or []
-        if self.clear(hits):
+        if self.clear(query, hits):
             return self.start(hits[0], f"the {label} library", shuffle)
         elsewhere = {}
         if not norm(account or ""):                        # no account asked for: the household's other library is next
             for other, name in self.others(user):
                 found = self.search_in(other, query, kind) or []
-                if self.clear(found):
+                if self.clear(query, found):
                     return self.start(found[0], f"the {name} library (nothing matched in the {label} one)", shuffle)
                 elsewhere[name] = {"candidates": [self.brief(p) for p in found], "playlists": self.own_playlists(other, limit=150)}
         try:

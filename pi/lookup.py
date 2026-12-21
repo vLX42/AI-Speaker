@@ -13,6 +13,7 @@ import json
 import math
 import operator
 import re
+import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -60,6 +61,17 @@ DECLARATIONS = [
     },
 ]
 NAMES = {d["name"] for d in DECLARATIONS}
+# Google search as a tool of our own: given the built-in one, the voice model googles weather, news and health too
+WEB_SEARCH = {
+    "name": "web_search",
+    "description": "Search the web with Google and get a short summary. Only for current things no other tool covers: "
+                   "opening hours, prices, events, products, more about a news story. Not for weather, headlines, "
+                   "health, medicine or currency: those have their own tools.",
+    "parameters": {"type": "OBJECT", "required": ["query"], "properties": {
+        "query": {"type": "STRING", "description": "What to find out, as a full question with the place and date if they matter"},
+    }},
+}
+SEARCH_MODEL = "gemini-3.8-flash"
 
 
 def fetch(url, params):
@@ -139,11 +151,23 @@ def exchange_rate(amount, from_currency, to_currency):
             "rate_date": data["date"], "source": "European Central Bank reference rate"}
 
 
+def web_search(query):
+    from google import genai
+    client = genai.Client()                                # kept in a name: it closes its connection when it is dropped
+    r = client.models.generate_content(
+        model=SEARCH_MODEL, contents=f"Today is {time.strftime('%A %d %B %Y, %H:%M')}, in Denmark. {query}",
+        config={"tools": [{"google_search": {}}], "system_instruction": "Search the web and answer with the facts only, at most "
+                "five short sentences. No advice, no disclaimers. Say so if you did not find it."})
+    meta = (r.candidates[0].grounding_metadata if r.candidates else None)
+    sources = [c.web.title for c in (meta.grounding_chunks or []) if c.web][:3] if meta else []
+    return {"found": bool(r.text), "answer": (r.text or "").strip(), "sources": sources}
+
+
 def call(name, args):
     """Run one tool by name. Never raises: the model gets the error as text."""
     try:
         return {"wikipedia": wikipedia, "health_info": health_info, "calculate": calculate,
-                "exchange_rate": exchange_rate}[name](**args)
+                "exchange_rate": exchange_rate, "web_search": web_search}[name](**args)
     except Exception as e:
         return {"error": f"{type(e).__name__}: {e}"}
 

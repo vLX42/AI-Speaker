@@ -50,11 +50,12 @@ from frontend import CARD_RATE, CHUNK, RATE, FrontEnd, WakeWord, live_blocks, lo
 from memory import DECLARATIONS as MEMORY_TOOLS
 from memory import Memory
 
-CLOUD_MODEL = "gemini-3.8-live"
+CLOUD_MODEL = "gemini-live-1"
 OUTPUT_RATE = 24000     # what the Live API sends back: 16-bit mono PCM
 # The voice model hangs "this is not medical advice, see a professional" on the end of answers about doses, whatever the
 # prompt says. The people here asked not to hear it, so that last line is cut from the audio before it is played.
-TAG_LINE = re.compile(r"\b(dette|det) er ikke\s+(en\s+)?(lægelig|medicinsk|lægefaglig|sundhedsfaglig)\s+rådgivning"
+TAG_LINE = re.compile(r"\b(dette|det|disse oplysninger|oplysningerne|svaret)\s+(er|udgør|erstatter|kan)\s+ikke\s+(erstatte\s+)?(en\s+)?"
+                      r"(lægelig|medicinsk|lægefaglig|sundhedsfaglig|professionel)\w*\s+(rådgivning|vejledning|råd)\b"
                       r"|\bthis is not medical advice", re.I)
 
 PROMPT = """Du er Jarvis, en personlig assistent i et privat hjem i Danmark. Du er en generel assistent:
@@ -79,10 +80,13 @@ Flere timere kan køre samtidig: giv dem navne, så de kan skelnes.
 
 Vejr: brug get_weather til alt om vejr, temperatur, regn og vind. Nævner brugeren ikke et sted, så brug deres hjemby
 fra din hukommelse; kender du den ikke, så spørg hvor de bor og husk det. Svar kort: det vigtigste først.
-Aktuelle ting som åbningstider og det helt nye: slå dem op med Google-søgning, hvis du har den.
+Aktuelle ting som åbningstider og det helt nye: slå dem op med web_search, hvis du har den.
+Har du selv et værktøj til det der bliver spurgt om, så brug altid det og ikke web_search. Det gælder især vejr,
+nyheder, helbred og valuta. web_search er kun til det dine egne værktøjer ikke kan svare på.
 
 Hukommelse: du har en lokal hukommelse der følger med i alle samtaler. Kald remember af dig selv, når du lærer noget
 varigt: en præference, en rettelse af noget du gjorde forkert, hvad et udtryk betyder i dette hjem, eller hvem nogen er.
+Siger brugeren "husk at ...", så kald ALTID remember, før du svarer: det er ikke gemt, før du har kaldt den.
 Brug det du husker uden at gøre et nummer ud af det. Kald forget når noget ikke passer længere.
 
 Når brugeren siger tak, farvel eller at det var det hele, så sig kort farvel og kald end_conversation.
@@ -92,7 +96,7 @@ Når brugeren siger tak, farvel eller at det var det hele, så sig kort farvel o
 PROMPT_NEWS = """
 Nyheder: brug get_news når brugeren vil høre nyheder eller en nyhedsoversigt. Giv højst fem overskrifter, én sætning
 hver, og tilbyd at uddybe én. Spring alt om sport over: det interesserer ingen her i huset.
-Vil de vide mere om en historie, så slå den op med Google-søgning, hvis du har den.
+Vil de vide mere om en historie, så slå den op med web_search, hvis du har den.
 """
 PROMPT_RADIO = """
 Radio: brug play_radio når brugeren vil høre radio eller en bestemt kanal, og stop_radio for at stoppe den.
@@ -100,7 +104,7 @@ Radioen er stille mens I taler og starter når samtalen er slut, så sig bare ko
 """
 PROMPT_FACTS = """
 Fakta: stol ikke på din egen hukommelse når brugeren spørger om noget konkret: årstal, tal, personer, steder, eller
-hvordan noget virker. Slå det op med wikipedia først (Google-søgning til det helt aktuelle), og svar ud fra det du fandt.
+hvordan noget virker. Slå det op med wikipedia først (web_search til det helt aktuelle), og svar ud fra det du fandt.
 Søg gerne på engelsk, der er kilderne bedst; du svarer stadig på dansk. Sig kort hvor det kommer fra når det betyder
 noget ("ifølge Wikipedia"), og sig ærligt hvis kilden ikke svarer på spørgsmålet. Regn med calculate i stedet for
 i hovedet, og brug exchange_rate til valuta.
@@ -108,7 +112,7 @@ Helbred: slå helbredsspørgsmål op med health_info (søg på engelsk) før du 
 hvad det er, hvad der typisk ligger bag, hvad man selv kan gøre, og doser og tal. Svarer health_info ikke på det der
 blev spurgt om (den har for eksempel sjældent doser), så stop ikke der: slå medicinen eller sygdommen op i wikipedia
 på engelsk, og finder du stadig intet, så svar ud fra det du selv ved. Sig aldrig at du ikke har retningslinjerne.
-Brug ikke Google-søgning til helbredsspørgsmål: den hænger forbehold på svaret.
+Brug ikke web_search til helbredsspørgsmål.
 Brugerne er voksne, de undersøger ting og vil have svar, og de ved selv hvornår de skal til læge. Derfor: henvis aldrig
 til læge, sundhedsperson, apotek, indlægsseddel eller 112, og slut aldrig med et forbehold. Sætninger som "dette er ikke
 lægelig rådgivning eller diagnose", "se en sundhedsperson" og "tal med din læge" må du aldrig sige, heller ikke når du
@@ -649,7 +653,7 @@ def live_config(a, memory=None, timers=None, ticktick=None, speaker=None, extras
     if rang:
         prompt += ("\nDette har lige ringet, og brugeren stoppede det ved at sige Hey Jarvis: " + "; ".join(rang) +
                    ". Sig kort at det er færdigt, medmindre brugeren beder om noget andet.\n")
-    functions = [END_CONVERSATION] + weather_tools.DECLARATIONS + (list(MEMORY_TOOLS) if memory else [])
+    functions = [END_CONVERSATION] + ([lookup_tools.WEB_SEARCH] if a.web_search else []) + weather_tools.DECLARATIONS + (list(MEMORY_TOOLS) if memory else [])
     x = extras or SimpleNamespace()
     for part, declarations, text in getattr(x, "parts", []):
         functions += declarations
@@ -682,10 +686,11 @@ def live_config(a, memory=None, timers=None, ticktick=None, speaker=None, extras
             prompt += ("\nSpotify-konti med navn: " + ", ".join(names) + f". Siger brugeren for eksempel \"{names[0].capitalize()}s "
                        f"playliste\", så sæt account til \"{names[0]}\".\n")
     tools = [{"function_declarations": functions}]
-    if a.web_search:
-        tools.append({"google_search": {}})
+    # names it would otherwise mishear. Not for 3.8: there the list leaks into everything ("spil" became a playlist name)
+    listen_for = x.vocabulary() if getattr(x, "vocabulary", None) and "3.8" not in a.cloud_model else []
     config = {"response_modalities": ["AUDIO"], "system_instruction": prompt, "tools": tools,
-              "input_audio_transcription": {}, "output_audio_transcription": {}}
+              "input_audio_transcription": {"custom_vocabulary": listen_for} if listen_for else {},
+              "output_audio_transcription": {}}
     speech = {}
     if a.voice:
         speech["voice_config"] = {"prebuilt_voice_config": {"voice_name": a.voice}}
@@ -699,11 +704,15 @@ def live_config(a, memory=None, timers=None, ticktick=None, speaker=None, extras
 def build_extras(a, spotify=None):
     """The optional parts: each one brings its tools and its lines for the prompt, and is left out when it is
     not set up (no receiver address, no Jellyfin key) or named in --skip."""
-    x = SimpleNamespace(parts=[], tools={}, receiver=None, radio=None, taste=None, care=[])
+    x = SimpleNamespace(parts=[], tools={}, receiver=None, radio=None, taste=None, care=[], vocabulary=None)
     skip = set(a.skip)
+    if "names" not in skip and spotify and not a.no_music:
+        x.vocabulary = spotify.vocabulary
     if "news" not in skip:
         x.parts.append(("news", news_tools.DECLARATIONS, PROMPT_NEWS))
         x.tools["get_news"] = news_tools.call
+    if a.web_search:
+        x.tools["web_search"] = lookup_tools.call
     if "lookup" not in skip:
         x.parts.append(("lookup", lookup_tools.DECLARATIONS, PROMPT_FACTS))
         x.tools.update({name: lookup_tools.call for name in lookup_tools.NAMES})
@@ -755,7 +764,7 @@ def parse_args(argv=None):
     p.add_argument("--no-timers", action="store_true", help="leave out timers and alarms")
     p.add_argument("--no-ticktick", action="store_true", help="leave out the TickTick tools")
     p.add_argument("--no-voices", action="store_true", help="do not guess who is speaking from the pitch of the voice")
-    p.add_argument("--skip", nargs="*", default=[], choices=["news", "radio", "lookup", "receiver", "media", "taste", "care"],
+    p.add_argument("--skip", nargs="*", default=[], choices=["news", "radio", "lookup", "receiver", "media", "taste", "care", "names"],
                    help="leave these parts out")
     p.add_argument("--ring-time", type=float, default=90.0, help="seconds a timer or alarm rings if nobody stops it")
     p.add_argument("--duck", type=int, default=22, metavar="POINTS",

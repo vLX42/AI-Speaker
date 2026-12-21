@@ -33,13 +33,29 @@ The mic board hangs right under the lid, so each mic is a few millimetres from i
 
 ![All the parts](case/renders/exploded.jpg)
 
-Six printed parts, no supports. Sizes, print settings, screws and assembly order: [case/README.md](case/README.md).
+### Print files
+
+All in [`case/out/print/`](case/out/print/), each already lying the way it prints. No supports.
+
+| File | Colour | What |
+|---|---|---|
+| [`fit_test.stl`](case/out/print/fit_test.stl) | any | Print this first: checks the speaker's screw holes in ten minutes |
+| [`body_lower.stl`](case/out/print/body_lower.stl) | black | The speaker's room, with the bass port |
+| [`body_upper.stl`](case/out/print/body_upper.stl) | black | The room for the Pi and the HAT |
+| [`feet.stl`](case/out/print/feet.stl) | black | Four feet and the cone that spreads the sound |
+| [`lid.stl`](case/out/print/lid.stl) | black | The top, with the mic holes |
+| [`mic_bracket.stl`](case/out/print/mic_bracket.stl) | black | Holds the mic board up against the lid's O-rings |
+| [`button.stl`](case/out/print/button.stl) | black | The press to talk button |
+| [`light_ring.stl`](case/out/print/light_ring.stl) | clear | The ring over the LEDs |
+
+For CAD there is a [STEP file](case/out/jarvis_case.step) with everything assembled. Sizes, print settings, screws and
+assembly order: [case/README.md](case/README.md).
 
 ## What it does
 
 - **Wake word on the Pi.** Only "Hey Jarvis" detection runs locally (openWakeWord). Nothing leaves
   the house until it hears that.
-- **Then a live voice session in the cloud** (Gemini Live). Mic audio up, spoken Danish answers down.
+- **Then a live voice session in the cloud** (Gemini Live, the `gemini-live-1` model). Mic audio up, spoken Danish answers down.
   You can interrupt it. The session closes after a few seconds of silence.
 - **Uses all six mics.** It finds the direction of the voice, points a beam that way and lights the
   LED ring towards you. Echo cancelling runs against the HAT's own playback loopback.
@@ -50,13 +66,16 @@ Six printed parts, no supports. Sizes, print settings, screws and assembly order
 - **Asks before it takes over the receiver.** If music starts while the receiver is off or on the TV
   input, it asks if it should switch, and then if the TV should be turned off.
 - **Learns what each of us plays** and when, so "put some music on" picks something that fits.
+- **Listens for your own names.** It gives the voice model a list of your artists and playlists, so an odd name
+  is heard right. In a test with a computer voice that took it from 7 to 12 right out of 12.
 - **Radio.** DR's channels (P1 to P8 Jazz) on the same speakers. Silent while you talk to it.
 - **News briefing** from DR's headlines.
 - **New films and series** on the home Jellyfin server.
 - **Timers and alarms**, kept on the Pi so they survive a restart. "A timer for a soft-boiled egg" works too.
 - **Looks things up instead of guessing.** Wikipedia, MedlinePlus for health questions,
   a calculator on the Pi and the ECB's exchange rates.
-- **Weather** from Open-Meteo, **Google search** for current things.
+- **Weather** from Open-Meteo, **Google search** for current things. The search is a tool of its own: with Google's
+  built-in one switched on, the voice model googled the weather and the news instead of using the tools above.
 - **TickTick** for the shopping list and to-dos, through TickTick's own MCP server.
 - **Memory.** A plain local file of short notes it writes itself when it learns something lasting.
 
@@ -83,8 +102,9 @@ Six printed parts, no supports. Sizes, print settings, screws and assembly order
 2. Copy `pi/` to `~/jarvis` on the Pi and make a venv there with `numpy`, `soxr`, `livekit`,
    `pyopen-wakeword`, `google-genai` and `spidev`.
 3. Put your Gemini API key in `~/jarvis/.env` as `GEMINI_API_KEY=...`. That costs money per
-   conversation. For me it was about 2.70 DKK for a day with 22 requests.
-4. Start it: `~/jarvis/venv/bin/python ~/jarvis/assistant.py --voice Charon --web-search`
+   conversation. For me it was about 2.70 DKK for a day with 22 requests,
+   on the voice model before this one. `gemini-live-1` needs a paid key.
+4. Start it: `~/jarvis/venv/bin/python ~/jarvis/assistant.py --voice Charon --language da-DK --web-search`
 
 The built-in instructions are in Danish. Pass `--prompt-file` to use your own.
 
@@ -114,7 +134,8 @@ Optional extras:
   The speaker's sizes were read off photos with a ruler in them, good to about a millimetre.
   Print `fit_test.stl` first, it takes ten minutes.
 - It is built for my living room: one Pi, Danish, a Pioneer receiver. Expect to change things.
-- The newest parts (receiver and TV questions, radio, news, Jellyfin, lookups, music taste) are only tested
-  on a Mac so far: the logic against stand-in receiver and Jellyfin servers, the news, radio streams and
-  lookups against the real sources. Not yet run on the Pi, against the real receiver, TV or Jellyfin, or
-  with the voice model. Whether the TV obeys the receiver's off command is unknown.
+- Everything runs on the Pi with the real voice model, but the newest parts were tested with typed questions and a
+  computer voice, with the sound going to a file. Not tried yet: radio out loud, switching the real receiver, and a
+  real Jellyfin server. Whether the TV obeys the receiver's off command is unknown.
+- Known misses: it sometimes shortens a long playlist name and picks the wrong one, and it can answer what something
+  costs without looking it up.
