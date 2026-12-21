@@ -54,7 +54,7 @@ Six printed parts, no supports. Sizes, print settings, screws and assembly order
 - **News briefing** from DR's headlines.
 - **New films and series** on the home Jellyfin server.
 - **Timers and alarms**, kept on the Pi so they survive a restart. "A timer for a soft-boiled egg" works too.
-- **Looks things up instead of guessing.** Wikipedia (Danish first), MedlinePlus for health questions,
+- **Looks things up instead of guessing.** Wikipedia, MedlinePlus for health questions,
   a calculator on the Pi and the ECB's exchange rates.
 - **Weather** from Open-Meteo, **Google search** for current things.
 - **TickTick** for the shopping list and to-dos, through TickTick's own MCP server.

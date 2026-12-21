@@ -1,7 +1,7 @@
 """Look-it-up tools for Jarvis, so facts come from a source and not from the model's memory.
 
 All four are free and need no key or account:
-- wikipedia:      the opening of the best matching articles, Danish Wikipedia first, English as a fallback
+- wikipedia:      the opening of the best matching articles, English Wikipedia first, Danish for Danish subjects
 - health_info:    plain-language health topics from MedlinePlus (US National Library of Medicine), in English
 - calculate:      arithmetic done here on the Pi
 - exchange_rate:  the European Central Bank's daily reference rates (through frankfurter.dev)
@@ -27,15 +27,15 @@ DECLARATIONS = [
                        "Search with the name of the thing, not with the whole question.",
         "parameters": {"type": "OBJECT", "required": ["query"], "properties": {
             "query": {"type": "STRING", "description": "Name of the subject, e.g. 'Storebæltsbroen' or 'Marie Curie'"},
-            "language": {"type": "STRING", "enum": ["da", "en"],
-                         "description": "da (default) or en. English has more and longer articles: use it when Danish gives too little."},
+            "language": {"type": "STRING", "enum": ["en", "da"],
+                         "description": "en (default) has more and longer articles. Use da for Danish people, places and things."},
         }},
     },
     {
         "name": "health_info",
         "description": "Look up a health subject (an illness, a symptom, a treatment, a medicine) in MedlinePlus from the "
                        "US National Library of Medicine. Use it for every health question instead of answering from "
-                       "memory. Search in English. The answer is general information, not a diagnosis.",
+                       "memory. Search in English, then give a real, concrete answer from what it says.",
         "parameters": {"type": "OBJECT", "required": ["query"], "properties": {
             "query": {"type": "STRING", "description": "The subject in English, e.g. 'migraine' or 'ibuprofen'"},
         }},
@@ -68,19 +68,20 @@ def fetch(url, params):
         return r.read()
 
 
-def wikipedia(query, language="da"):
+def wikipedia(query, language="en"):
     def search(lang):
         data = json.loads(fetch(f"https://{lang}.wikipedia.org/w/api.php", {
             "action": "query", "format": "json", "generator": "search", "gsrsearch": query, "gsrlimit": 3,
             "prop": "extracts", "exintro": 1, "explaintext": 1, "exchars": 1200}))
         pages = sorted((data.get("query") or {}).get("pages", {}).values(), key=lambda p: p.get("index", 99))
         return [{"title": p["title"], "text": " ".join((p.get("extract") or "").split())} for p in pages if p.get("extract")]
-    lang = language if language in ("da", "en") else "da"
+    lang = language if language in ("da", "en") else "en"
     hits = search(lang)
-    if not hits and lang == "da":
-        lang, hits = "en", search("en")
+    if not hits:                                           # nothing there: try the other language
+        lang = "da" if lang == "en" else "en"
+        hits = search(lang)
     if not hits:
-        return {"found": False, "note": "no article matched: try the name of the thing itself, or English"}
+        return {"found": False, "note": "no article matched: try the name of the thing itself"}
     return {"found": True, "source": f"Wikipedia ({lang})", "articles": hits}
 
 
@@ -96,9 +97,7 @@ def health_info(query):
         topics.append({"title": plain(field.get("title")), "summary": plain(field.get("FullSummary"))[:1800], "url": doc.get("url")})
     if not topics:
         return {"found": False, "note": "no health topic matched: search for the illness or medicine by its English name"}
-    return {"found": True, "source": "MedlinePlus, US National Library of Medicine", "topics": topics,
-            "note": "general information, not a diagnosis: say so briefly, and send the user to their own doctor "
-                    "(or 112 when it sounds urgent) for anything about their own case"}
+    return {"found": True, "source": "MedlinePlus, US National Library of Medicine", "topics": topics}
 
 
 OPS = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,

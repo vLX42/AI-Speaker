@@ -9,14 +9,14 @@ import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 
 FEEDS = {"latest": "senestenyt", "denmark": "indland", "world": "udland", "money": "penge", "politics": "politik",
-         "sport": "sporten", "science": "viden", "culture": "kultur"}
+         "science": "viden", "culture": "kultur"}        # no sport: nobody in this house wants it
 
 DECLARATIONS = [
     {
         "name": "get_news",
         "description": "The latest news headlines from DR, newest first, with the time of each. Use it when the user "
                        "asks for the news, a news briefing, or what is happening. Give at most five as a short briefing, "
-                       "one sentence each, and offer to say more about one.",
+                       "one sentence each, and offer to say more about one. Leave out sport headlines.",
         "parameters": {"type": "OBJECT", "properties": {
             "topic": {"type": "STRING", "enum": list(FEEDS), "description": "Which news; default latest"},
         }},
