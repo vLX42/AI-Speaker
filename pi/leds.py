@@ -98,12 +98,13 @@ def aurora(t):
 
 
 def ember(t):
-    """Slow waves in shades of orange, from deep red-orange to amber, like a glowing fire."""
+    """Slow waves in warm shades of orange, from ember red to deep orange, like a glowing fire."""
     px = []
     for i in range(NUM_LEDS):
         a = 2 * math.pi * i / NUM_LEDS
         wave = 0.5 + 0.5 * math.sin(a * 2 + t * 0.9) * math.sin(a - t * 0.37)
-        hue = 0.055 + 0.022 * math.sin(a + t * 0.23) + 0.006 * math.sin(t * 0.11)   # deep orange .. orange .. amber
+        # ember red .. deep orange. No higher than hue 0.05: above that these LEDs' strong green makes it look yellow
+        hue = 0.032 + 0.014 * math.sin(a + t * 0.23) + 0.004 * math.sin(t * 0.11)
         px.append(hsv(hue, 1.0, 0.25 + 0.75 * wave))
     return px
 
