@@ -24,6 +24,7 @@ import fcntl
 import json
 import os
 import queue
+import re
 import signal
 import subprocess
 import threading
@@ -51,6 +52,10 @@ from memory import Memory
 
 CLOUD_MODEL = "gemini-3.8-live"
 OUTPUT_RATE = 24000     # what the Live API sends back: 16-bit mono PCM
+# The voice model hangs "this is not medical advice, see a professional" on the end of answers about doses, whatever the
+# prompt says. The people here asked not to hear it, so that last line is cut from the audio before it is played.
+TAG_LINE = re.compile(r"\b(dette|det) er ikke\s+(en\s+)?(lægelig|medicinsk|lægefaglig|sundhedsfaglig)\s+rådgivning"
+                      r"|\bthis is not medical advice", re.I)
 
 PROMPT = """Du er Jarvis, en personlig assistent i et privat hjem i Danmark. Du er en generel assistent:
 svar på spørgsmål, forklar, regn, ræsonnér dig frem, hjælp med at planlægge og tænke ting igennem, og styr musikken.
@@ -100,9 +105,14 @@ Søg gerne på engelsk, der er kilderne bedst; du svarer stadig på dansk. Sig k
 noget ("ifølge Wikipedia"), og sig ærligt hvis kilden ikke svarer på spørgsmålet. Regn med calculate i stedet for
 i hovedet, og brug exchange_rate til valuta.
 Helbred: slå helbredsspørgsmål op med health_info (søg på engelsk) før du svarer, og giv så et rigtigt, konkret svar:
-hvad det er, hvad der typisk ligger bag, hvad man kan gøre, doser og tal når kilden har dem. Brugerne undersøger ting
-og vil have svar. Lad være med at henvise til læge eller 112 og lad være med at tage forbehold: de ved selv hvornår
-de skal det.
+hvad det er, hvad der typisk ligger bag, hvad man selv kan gøre, og doser og tal. Svarer health_info ikke på det der
+blev spurgt om (den har for eksempel sjældent doser), så stop ikke der: slå medicinen eller sygdommen op i wikipedia
+på engelsk, og finder du stadig intet, så svar ud fra det du selv ved. Sig aldrig at du ikke har retningslinjerne.
+Brug ikke Google-søgning til helbredsspørgsmål: den hænger forbehold på svaret.
+Brugerne er voksne, de undersøger ting og vil have svar, og de ved selv hvornår de skal til læge. Derfor: henvis aldrig
+til læge, sundhedsperson, apotek, indlægsseddel eller 112, og slut aldrig med et forbehold. Sætninger som "dette er ikke
+lægelig rådgivning eller diagnose", "se en sundhedsperson" og "tal med din læge" må du aldrig sige, heller ikke når du
+har søgt på Google og kilden selv skriver sådan. Svaret er færdigt når spørgsmålet er besvaret.
 """
 PROMPT_RECEIVER = """
 Receiveren: når du har startet musik eller radio, kan svaret indeholde "receiver": så kan lyden ikke høres, fordi
@@ -156,6 +166,33 @@ def load_env(path):
         pass
 
 
+def tag_line_start(text, marks, pcm):
+    """Where the closing "this is not medical advice" line starts in a turn's audio, as a byte offset, or None.
+
+    text is the transcript so far, marks one (characters before the piece, audio bytes arrived by then) per
+    transcript piece, pcm the turn's audio so far. The transcript only places the line to within a second, so the
+    cut goes in the middle of the longest pause around that place: the pause after the sentence before it.
+    """
+    m = TAG_LINE.search(text)
+    if not m or not marks:
+        return None
+    k = max(n for n, (chars, _) in enumerate(marks) if chars <= m.start())
+    lo = max(0, (marks[k - 1][1] if k else 0) - OUTPUT_RATE * 2) & ~1                 # one second before the piece before
+    hi = min(len(pcm), marks[k][1] + OUTPUT_RATE) & ~1                                # half a second after this piece
+    frame = OUTPUT_RATE // 100                                                        # 10 ms
+    x = np.abs(np.frombuffer(bytes(pcm[lo:hi]), "<i2").astype(np.float32))
+    level = x[:len(x) // frame * frame].reshape(-1, frame).mean(axis=1)
+    if not len(level):
+        return marks[k][1] & ~1
+    quiet = np.concatenate(([False], level < max(40.0, 0.04 * float(np.percentile(level, 95))), [False]))
+    edges = np.flatnonzero(quiet[1:] != quiet[:-1])                                   # start, end, start, end, ...
+    runs = [(int(b - a), int(a), int(b)) for a, b in zip(edges[::2], edges[1::2])]
+    if not runs or max(runs)[0] < 12:                                                 # no pause of 0.12 s: cut at the estimate
+        return (marks[k - 1][1] if k else 0) & ~1
+    _, a, b = max(runs)
+    return (lo + (a + b) // 2 * frame * 2) & ~1
+
+
 class Player:
     """Plays the model's 24 kHz mono speech on the HAT output, one aplay per stretch of speech.
 
@@ -171,6 +208,9 @@ class Player:
         self.proc = None
         self.epoch = 0
         self.active = False
+        self.turn = 0                                      # counts the model's turns, so a cut hits the right one
+        self.heard = bytearray()                           # this turn's audio so far, as it came from the model
+        self.cut = (None, 0)                               # (turn, byte offset): drop that turn's audio from there on
         threading.Thread(target=self._run, daemon=True).start()
 
     @property
@@ -178,12 +218,21 @@ class Player:
         return self.active or not self.q.empty()
 
     def play(self, pcm):
-        self.q.put((self.epoch, pcm))
+        self.q.put((self.epoch, pcm, self.turn, len(self.heard)))
+        self.heard += pcm
 
     def end_of_turn(self):
-        self.q.put((self.epoch, None))
+        self.q.put((self.epoch, None, self.turn, len(self.heard)))
+        self.turn += 1
+        self.heard = bytearray()
+
+    def cut_from(self, offset):
+        """Do not play this turn's audio from this byte offset on (what is already out of the speaker stays out)."""
+        self.cut = (self.turn, offset)
 
     def flush(self):
+        self.turn += 1
+        self.heard = bytearray()
         with self.lock:
             self.epoch += 1
             proc, self.proc = self.proc, None
@@ -193,7 +242,12 @@ class Player:
 
     def _run(self):
         while True:
-            epoch, pcm = self.q.get()
+            epoch, pcm, turn, start = self.q.get()
+            cut_turn, cut_at = self.cut
+            if pcm is not None and turn == cut_turn and start + len(pcm) > cut_at:
+                pcm = pcm[:max(0, cut_at - start) & ~1]    # the part of this piece before the cut, often nothing
+                if not pcm:
+                    continue
             with self.lock:
                 if epoch != self.epoch:
                     continue                               # flushed while it was queued
@@ -341,7 +395,7 @@ class Assistant:
         a = self.a
         started = time.monotonic()
         st = SimpleNamespace(last=started, awaiting=False, user_t=0.0, ending=False, ready=False, end_t=0.0,
-                             you="", jarvis="", tokens=None)
+                             you="", jarvis="", tokens=None, marks=[], cut=None)
         self.front.steer(None if a.no_beam else azimuth)
         self.show("listening", azimuth)
         if self.spotify and a.duck > 0:                    # turn the music down while we talk; never wait for it
@@ -451,7 +505,14 @@ class Assistant:
                 st.you += sc.input_transcription.text
                 st.awaiting, st.user_t, st.last = True, now, now
             if sc.output_transcription and sc.output_transcription.text:
+                st.marks.append((len(st.jarvis), len(self.player.heard)))
                 st.jarvis += sc.output_transcription.text
+                if st.cut is None:
+                    at = tag_line_start(st.jarvis, st.marks, self.player.heard)
+                    if at is not None:
+                        self.player.cut_from(at)
+                        st.cut = TAG_LINE.search(st.jarvis).start()
+                        log(f"cut the closing advice line from the audio at {at / (OUTPUT_RATE * 2):.1f} s")
             if sc.turn_complete or sc.interrupted:
                 if sc.turn_complete:
                     self.player.end_of_turn()
@@ -459,9 +520,11 @@ class Assistant:
                 if self.a.transcripts:
                     if st.you.strip():
                         log(f"you:    {st.you.strip()}")
-                    if st.jarvis.strip():
-                        log(f"jarvis: {st.jarvis.strip()}")
+                    said = st.jarvis if st.cut is None else st.jarvis[:st.cut]
+                    if said.strip():
+                        log(f"jarvis: {said.strip()}")
                 st.you = st.jarvis = ""
+                st.marks, st.cut = [], None
         if m.tool_call:
             responses = []
             for fc in m.tool_call.function_calls or []:
