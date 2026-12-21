@@ -6,10 +6,10 @@ into a closed room with a tuned port. Pi and HAT sit in their own room above tha
 hangs under the lid on four screws, joined to the HAT by its flex cable only. A 15 mm cap
 in the lid, with a microphone on it, stands on the board's push button: press to talk.
 
-Pictures: `renders/` (front, back, section, exploded, top, under), made with `render.py`.
+Pictures: `renders/` (front, back, section, exploded, top, under, lid_orings, bracket, bracket_under), made with `render.py`.
 `renders/room.webp` is the living room picture: `render_room.py` renders the room once and the light of
 each of the 12 LEDs on its own, `room_lights.py` adds them up frame by frame with the colours `pi/leds.py` gives.
-Print files: `out/print/*.stl`, seven of them, each already lying the way it prints. `out/jarvis_case.step` for CAD.
+Print files: `out/print/*.stl`, eight of them, each already lying the way it prints. `out/jarvis_case.step` for CAD.
 
 ## Sizes, read off the photos
 
@@ -35,8 +35,8 @@ the shallow pocket and you see the four holes line up, or not. The two solder ta
 at the top of `jarvis_case.py` and run it again (takes 20 seconds).
 
 The stack height no longer decides where the mics sit. The mic board screws to posts under the lid,
-so lid, posts and mic tubes are one printed part and the mics end up 1 mm under their tubes whatever
-the stack does. `stack_h` and `head` only set how tall the body is. Under the mic board there are
+so lid, posts and the mics' sound holes are one printed part and the mics end up right under their holes
+whatever the stack does. `stack_h` and `head` only set how tall the body is. Under the mic board there are
 5.6 mm to the tallest part of the HAT, which is where the spare flex cable folds away. Still check
 what sticks out under the Pi at its four holes: the posts have 6.2 mm wide, 2.3 mm deep pockets for
 screw heads or nuts.
@@ -55,10 +55,11 @@ All parts print without supports. Bed at least 160 x 160 mm.
 | `body_upper.stl` | black | floor on the bed. The cable niche has a 31 mm bridge |
 | `feet.stl` | black | |
 | `lid.stl` | black | top face on the bed, so a smooth plate gives a smooth top. |
+| `mic_bracket.stl` | black | as it lies. The frame the mic board sits in: its six tabs carry the mics' O-rings where they hang out past the board |
 | `button.stl` | black | top face on the bed. The microphone is a 0.5 mm deep mark in that face; fill it with paint if you like |
 | `light_ring.stl` | clear | wide face down, 100 % infill |
 
-0.2 mm layers, 4 walls, 30 to 40 % infill for weight. About 270 g of black in all. Largest part is
+0.2 mm layers, 4 walls, 30 to 40 % infill for weight. About 280 g of black in all. Largest part is
 150 x 150 x 49 mm.
 
 ## Hardware
@@ -69,11 +70,12 @@ All screws go straight into 2.6 mm printed holes.
 - 4 x M3 x 16: feet, from below
 - 4 x M3 x 12: upper body to lower body, from inside the electronics room
 - 3 x M3 x 10 countersunk: lid
-- 4 x M2.5 x 6: mic board to the posts under the lid, from below, into 2.1 mm printed holes
-- Soft foam 2 to 3 mm thick: six pads about 6 x 6 mm with a 2 mm hole, one on the end of each mic tube. It gets
-  squeezed to 1 mm on top of the mic. O-rings do not work here: each mic sits half a millimetre from the edge of
-  the board with an LED 3 mm on the other side, so a ring has nothing to lie on
-- A strip of the same foam between the two body halves
+- 4 x M2.5 x 8: bracket and mic board to the posts under the lid, from below, into 2.1 mm printed holes
+- 4 x O-ring 3.15 mm inside, 1.8 mm thick (the smallest in Lidl's Parkside 419-piece set): one on the pin of each
+  of those posts. The mic board rests on them
+- 6 x O-ring 5 mm inside, 1.8 mm thick (also in the Parkside set): one round each mic, squeezed between lid and board. 5.3 mm inside also
+  fits. Smaller does not go round the mic, larger lands on the LED beside it (there is 0.3 mm to spare)
+- A strip of soft foam, 2 to 3 mm thick, between the two body halves
 - Thin foam tape or a bead of flexible glue: a ring on the back of the speaker's rim. The flat it seals on is
   only 2.5 mm wide at the sides
 - Hot glue or putty for the speaker wire hole
@@ -92,9 +94,24 @@ All screws go straight into 2.6 mm printed holes.
 5. Pi and HAT, without the mic board and without the upper standoffs, onto the four posts. HDMI and
    USB-C face the niche, network faces the funnel. The screws that held the mic board now hold the HAT.
 6. Lid upside down on the table. Clear ring into its groove from the top (a drop of glue if loose).
-   Drop the button cap into its hole, foot up, rib in the groove. A foam pad on each of the six mic tubes. Flex cable into the mic board's socket, then the board
-   face down onto the four posts, its push button over the cap. Four M2.5 screws. The cap is now
-   caught between lid and board.
+   Drop the button cap into its hole, foot up, rib in the groove. Push an O-ring over the pin on each of
+   the four posts: it is a little tight, so it stays there, also the next time the lid comes off.
+   Lay a 5 mm O-ring in the round seat at each of the six mics: the rim round it keeps it where it belongs.
+   Flex cable into the mic board's socket, then the board face down onto the rings, its push button over
+   the cap. Bracket on top, tabs down: they drop in beside the six mic corners, so it only goes on one way.
+   Four M2.5 x 8 screws through bracket and board: stop about one turn after the screw meets the bracket,
+   when the rings are squeezed to roughly three quarters. The cap is now caught between lid and board.
+
+![The lid from below, O-rings in their seats](renders/lid_orings.jpg)
+
+Why the bracket: each mic sits half a millimetre from the board's edge, so a ring round it hangs 2 mm out
+past the edge and the lid would press that part against nothing. The bracket's tab is level with the
+board's top face right there, so the ring lies on board and tab and is squeezed all the way round.
+
+![Mic board in its bracket, from above](renders/bracket.jpg)
+![The same from below](renders/bracket_under.jpg)
+
+(Rings red and bracket grey in the pictures only, so they show. Print the bracket black.)
 7. Lid beside the body, other end of the flex cable into the HAT, fold the spare cable in over the HAT.
 8. Lid on, three screws. It only fits one way round now, the way the cable reaches.
 
@@ -130,7 +147,17 @@ Nothing has been printed and nothing was measured with a caliper. Checked in the
 overlaps another or the boards, and the clearances in `out/report.json` (speaker frame to the port's
 mouth 5.3 mm, to the feet 4.8 mm, basket to the hole 1.25 mm, cone to the deflector 7.5 mm, flex cable
 socket to the lid 3.4 mm if the socket is 2 mm tall). Calculated, not measured: the mic channel
-(1 mm foam, 1 mm of 2.2 mm bore, 4 mm funnel) resonates at about 16 kHz, above the 8 kHz Jarvis uses.
-Not checked: real fit, the sound, mic pickup through the tubes, the feel of the button, whether
+(the little room inside the O-ring, 1 mm of 2.2 mm bore, 5 mm funnel) resonates at about 15 kHz, above the
+8 kHz Jarvis uses.
+The O-rings' thickness is assumed, not measured: 1.8 mm, the standard for these sizes. If yours differ, set
+`oring_cs`, `oring_sq` and `mic_oring_id` in `jarvis_case.py` and rebuild. The rings at the posts give the board a soft
+seat that cannot buzz; the screws still touch the board, so this is not full vibration isolation.
+The mic board itself was only read off Seeed's drawing of its top face. Look at yours before printing: the
+mic rings need 4.5 mm of bare board round the middle of each mic (only the mic inside, no small parts under
+the ring), and the bracket touches the underside at the four screw holes and 1.5 mm in from the edge at the
+six mic corners. Between the tab and the board's edge there is a 0.2 mm slit under each ring, a small leak.
+O-rings are much stiffer than foam: the ten of them push back with roughly 100 N in all, which the four
+screws hold, and the two mics furthest from a screw are squeezed a little less than the other four.
+Not checked: real fit, the sound, mic pickup through the holes, the feel of the button, whether
 the cap rattles when the speaker plays, and heat. The Pi runs at 64 C in open air today; the case has
 cable openings low and fourteen gills high, but a heatsink on the Pi is a good idea.
