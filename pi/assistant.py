@@ -1,0 +1,596 @@
+#!/usr/bin/env python3
+"""Jarvis: a local wake word, then a live voice session in the cloud.
+
+Idle: only the wake word model runs, nothing leaves the Pi. On "Hey Jarvis" the six
+mics give the direction of the voice, the beam turns that way, the LED ring points at
+the speaker, and a Gemini Live session opens: mic audio up, spoken answers down through
+the HAT's speaker output. The session closes after a few seconds of silence, or when
+the assistant ends it.
+
+The API key is read from the environment or from ~/jarvis/.env (a line GEMINI_API_KEY=...).
+Without a key the wake word, direction and LEDs still work.
+
+    ~/jarvis/venv/bin/python ~/jarvis/assistant.py
+    ~/jarvis/venv/bin/python ~/jarvis/assistant.py --wav test.wav   # replay a recording, wake word only
+Keep it running after logout:
+    setsid nohup ~/jarvis/venv/bin/python ~/jarvis/assistant.py >> ~/jarvis/assistant.log 2>&1 &
+Start a session without saying the wake word:  kill -USR1 $(cat /tmp/leds.pid)
+Stop it:                                       kill $(cat /tmp/leds.pid)
+"""
+import argparse
+import asyncio
+import collections
+import fcntl
+import json
+import os
+import queue
+import signal
+import subprocess
+import threading
+import time
+from types import SimpleNamespace
+
+import numpy as np
+
+import spotify as spotify_tools
+import weather as weather_tools
+from timers import DECLARATIONS as TIMER_TOOLS
+from timers import Timers, chime
+from ticktick import TickTick
+from voice import Voices
+from doa import SrpPhat
+from frontend import CARD_RATE, CHUNK, RATE, FrontEnd, WakeWord, live_blocks, log, wav_blocks
+from memory import DECLARATIONS as MEMORY_TOOLS
+from memory import Memory
+
+CLOUD_MODEL = "gemini-3.8-live"
+OUTPUT_RATE = 24000     # what the Live API sends back: 16-bit mono PCM
+
+PROMPT = """Du er Jarvis, en personlig assistent i et privat hjem i Danmark. Du er en generel assistent:
+svar på spørgsmål, forklar, regn, ræsonnér dig frem, hjælp med at planlægge og tænke ting igennem, og styr musikken.
+Svar altid på dansk, kort og naturligt, som i en almindelig samtale. Uddyb kun når du bliver bedt om det.
+Tænk dig om ved svære spørgsmål, og sig ærligt når du er i tvivl eller ikke ved noget.
+Behold egennavne som kunstnere, sangtitler og stednavne i deres originale form.
+Brugeren vækker dig ved at sige "Hey Jarvis". Det er ikke en del af spørgsmålet.
+
+Musik: brug play_music når brugeren vil høre noget: en playliste, et album, en kunstner, en sang eller en stemning.
+Giv navnet som du hørte det, også hvis det lyder forkert. Siger brugeren hvis playliste det er, så sæt account til
+den persons navn; ellers lad account være tom. Får du ikke et klart match, får du kandidater og navnene på brugerens egne playlister:
+vælg selv den der passer bedst til det de mente, og kald play_music igen med det præcise navn. Spørg kun hvis du
+reelt er i tvivl mellem flere. Sig kort hvad du satte på.
+
+Timere og vækkeure: brug set_timer til nedtælling ("sæt en timer på ti minutter") og set_alarm til et klokkeslæt
+("væk mig klokken syv"). De ringer på højttaleren, og brugeren stopper dem ved at sige Hey Jarvis. Bekræft kort hvad
+du satte. Brug list_timers når brugeren spørger hvor lang tid der er tilbage, og cancel_timer for at slette.
+
+Vejr: brug get_weather til alt om vejr, temperatur, regn og vind. Nævner brugeren ikke et sted, så brug deres hjemby
+fra din hukommelse; kender du den ikke, så spørg hvor de bor og husk det. Svar kort: det vigtigste først.
+Aktuelle ting som nyheder, sport, åbningstider og fakta du er i tvivl om: slå dem op med Google-søgning, hvis du har den.
+
+Hukommelse: du har en lokal hukommelse der følger med i alle samtaler. Kald remember af dig selv, når du lærer noget
+varigt: en præference, en rettelse af noget du gjorde forkert, hvad et udtryk betyder i dette hjem, eller hvem nogen er.
+Brug det du husker uden at gøre et nummer ud af det. Kald forget når noget ikke passer længere.
+
+Når brugeren siger tak, farvel eller at det var det hele, så sig kort farvel og kald end_conversation.
+"""
+
+END_CONVERSATION = {
+    "name": "end_conversation",
+    "description": "End the voice conversation and go back to waiting for the wake word. "
+                   "Call it when the user says thanks, goodbye, or that they need nothing more.",
+}
+
+WEEKDAYS = ["mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørdag", "søndag"]
+MONTHS = ["januar", "februar", "marts", "april", "maj", "juni", "juli", "august", "september", "oktober", "november",
+          "december"]
+
+
+def load_env(path):
+    """KEY=VALUE lines from a file into the environment, without overriding what is already set."""
+    try:
+        for line in open(os.path.expanduser(path)):
+            key, sep, value = line.strip().partition("=")
+            if sep and key and not key.startswith("#"):
+                os.environ.setdefault(key.strip(), value.strip().strip("'\""))
+    except OSError:
+        pass
+
+
+class Player:
+    """Plays the model's 24 kHz mono speech on the HAT output, one aplay per stretch of speech.
+
+    aplay paces the writes at real time. flush() stops the sound at once (the user interrupted).
+    """
+
+    def __init__(self, device, volume=1.0):
+        self.cmd = ["aplay", "-q", "-D", device, "-f", "S16_LE", "-r", str(OUTPUT_RATE), "-c", "2", "-t", "raw",
+                    "--buffer-time=200000"]
+        self.volume = volume
+        self.q = queue.Queue()
+        self.lock = threading.Lock()
+        self.proc = None
+        self.epoch = 0
+        self.active = False
+        threading.Thread(target=self._run, daemon=True).start()
+
+    @property
+    def busy(self):
+        return self.active or not self.q.empty()
+
+    def play(self, pcm):
+        self.q.put((self.epoch, pcm))
+
+    def end_of_turn(self):
+        self.q.put((self.epoch, None))
+
+    def flush(self):
+        with self.lock:
+            self.epoch += 1
+            proc, self.proc = self.proc, None
+        if proc:
+            proc.kill()
+        self.active = False
+
+    def _run(self):
+        while True:
+            epoch, pcm = self.q.get()
+            with self.lock:
+                if epoch != self.epoch:
+                    continue                               # flushed while it was queued
+                if pcm is not None and self.proc is None:
+                    self.proc = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, bufsize=0)
+                    fcntl.fcntl(self.proc.stdin, 1031, 8192)   # F_SETPIPE_SZ: keep under 0.1 s queued in the pipe
+                proc = self.proc
+            if proc is None:
+                continue
+            try:
+                if pcm is None:                            # end of the model's turn: let aplay play out and exit
+                    proc.stdin.close()
+                    proc.wait(timeout=15)
+                else:
+                    self.active = True
+                    mono = np.frombuffer(pcm, "<i2").astype(np.float32) * self.volume
+                    proc.stdin.write(np.repeat(np.clip(mono, -32768, 32767).astype("<i2"), 2).tobytes())
+                    continue
+            except (BrokenPipeError, OSError, ValueError, subprocess.TimeoutExpired):
+                proc.kill()
+            with self.lock:
+                if self.proc is proc:
+                    self.proc = None
+                    self.active = False
+
+
+class Assistant:
+    def __init__(self, a, connect=None, ring=None, spotify=None, memory=None, timers=None, ticktick=None, voices=None):
+        self.a = a
+        self.voices = voices
+        self.listener = None                               # collects the voice of the conversation that is running
+        self.speaker = None                                # who it sounds like: a name from voices.json, or None
+        self.ticktick = ticktick
+        self.spotify = spotify
+        self.memory = memory
+        self.timers = timers
+        self.ringing = False                               # a timer or alarm is sounding right now
+        self.chime = chime(OUTPUT_RATE)
+        self.front = FrontEnd(a.gain_db, a.mic, echo_cancel=not a.no_echo_cancel)
+        self.wake = WakeWord(a.model, a.threshold)
+        self.srp = SrpPhat(rate=RATE)
+        self.ring = ring
+        self.player = Player(a.output, a.volume)
+        self.connect = connect                             # None: no cloud session, wake word only
+        self.history = np.zeros((int(3.2 * RATE), 6), np.float32)
+        self.preroll = collections.deque(maxlen=int(1.5 * RATE / CHUNK))
+        self.in_session = False
+        self.force_wake = False
+        self.seconds = 0.0
+        self.quiet_until = 0.0
+        self.loop = None
+        self.uplink = None
+        self.task = None
+
+    # ---- audio thread: front end, wake word, direction, uplink
+
+    def audio_loop(self, blocks, rate):
+        peak = 0.0
+        for raw in blocks:
+            for mics, up, ref in self.front.feed(raw, rate):
+                self.seconds += CHUNK / RATE
+                self.history = np.concatenate([self.history[CHUNK:], mics])
+                if self.ring:                              # ref is what is coming out of the speaker right now
+                    self.ring.level = max(self.ring.level, min(1.0, max(0.0, (20 * np.log10(ref + 1e-9) + 60) / 30)))
+                pcm = up.tobytes()
+                if self.ring and self.in_session:          # the person's voice, for the listening pattern
+                    rms = float(np.sqrt(np.mean(np.square(up.astype(np.float32))))) / 32768.0
+                    self.ring.mic = max(self.ring.mic, min(1.0, max(0.0, (20 * np.log10(rms + 1e-9) + 50) / 30)))
+                if self.in_session:
+                    if self.listener and not self.player.busy:     # the person's voice, never Jarvis's own
+                        self.listener.add(pcm, RATE)
+                    if not (self.a.half_duplex and self.player.busy):
+                        self.loop.call_soon_threadsafe(self._offer, pcm)
+                    continue
+                self.preroll.append(pcm)
+                score = self.wake.score(pcm)
+                peak = max(peak, score)
+                if (score > self.a.threshold or self.force_wake) and self.seconds >= self.quiet_until:
+                    self.force_wake = False
+                    self.quiet_until = self.seconds + self.a.cooldown
+                    x = self.history - self.history.mean(axis=0)
+                    window = int(1.2 * RATE)
+                    azimuth, confidence = self.srp.estimate(x[-window:], background=x[:-window])
+                    level = 20 * np.log10(x[-window:, self.a.mic - 1].std() + 1e-9)
+                    led = self.ring.nearest_led(azimuth) if self.ring else "-"
+                    voice = ""
+                    if self.voices:                        # who it sounds like, from the wake word; refined as they go on
+                        self.listener = self.voices.listener()
+                        for heard in self.preroll:
+                            self.listener.add(heard, RATE)
+                        self.listener.flush(RATE)
+                        self.speaker, voice = self.listener.who()
+                        voice = "  " + voice
+                        if self.spotify:
+                            self.spotify.speaker = self.speaker
+                    log(f"t={self.seconds:7.2f}s  WAKE score {score:.2f}  azimuth {azimuth:5.0f} deg  "
+                        f"confidence {confidence:.2f}  level {level:.0f} dBFS  led {led}{voice}")
+                    self.on_wake(azimuth)
+                if int(self.seconds / 2) != int((self.seconds - CHUNK / RATE) / 2):   # every 2 s
+                    if self.a.verbose:
+                        log(f"t={self.seconds:7.2f}s  peak score {peak:.3f}")
+                    elif peak >= self.a.near_miss and self.seconds >= self.quiet_until:
+                        # something like the wake word that did not make it: worth knowing when tuning
+                        heard = np.frombuffer(b"".join(self.preroll), dtype="<i2").astype(np.float32) / 32768.0
+                        loud = 20 * np.log10(float(np.sqrt(np.mean(np.square(heard)))) + 1e-9)
+                        voice = "  " + self.voices.who(heard, RATE)[1] if self.voices else ""
+                        log(f"t={self.seconds:7.2f}s  near miss: score {peak:.2f} (needs {self.a.threshold:.2f})  "
+                            f"uplink level {loud:.0f} dBFS{voice}")
+                    peak = 0.0
+
+    def on_wake(self, azimuth):
+        self.ringing = False                               # "Hey Jarvis" also silences a ringing timer
+        if self.connect is None or self.loop is None:
+            if self.ring:
+                self.ring.set("listening", azimuth, hold=4.0)
+            return
+        self.in_session = True
+        self.loop.call_soon_threadsafe(self._start, azimuth, list(self.preroll))
+
+    def _offer(self, pcm):
+        if self.uplink.qsize() < 100:
+            self.uplink.put_nowait(pcm)
+
+    def _start(self, azimuth, preroll):
+        while not self.uplink.empty():
+            self.uplink.get_nowait()
+        for pcm in preroll:                                # the model also hears the wake word and what came with it
+            self.uplink.put_nowait(pcm)
+        self.task = asyncio.create_task(self.session(azimuth))
+
+    def show(self, state, azimuth=None, hold=None):
+        if self.ring:
+            self.ring.set(state, azimuth, hold)
+
+    # ---- asyncio side: one cloud session per wake word
+
+    async def session(self, azimuth):
+        from google.genai import types
+        a = self.a
+        started = time.monotonic()
+        st = SimpleNamespace(last=started, awaiting=False, user_t=0.0, ending=False, ready=False, end_t=0.0,
+                             you="", jarvis="", tokens=None)
+        self.front.steer(None if a.no_beam else azimuth)
+        self.show("listening", azimuth)
+        if self.spotify and a.duck > 0:                    # turn the music down while we talk; never wait for it
+            self.loop.run_in_executor(None, self.spotify.duck, a.duck)
+        reason = "error"
+        try:
+            async with self.connect() as s:
+                log("session open")
+
+                async def send():
+                    while True:
+                        pcm = await self.uplink.get()
+                        await s.send_realtime_input(audio=types.Blob(data=pcm, mime_type=f"audio/pcm;rate={RATE}"))
+
+                async def receive():
+                    while True:                            # receive() ends after each model turn
+                        async for m in s.receive():
+                            await self.handle(m, s, st, types)
+                        await asyncio.sleep(0.02)
+
+                async def watch():
+                    while True:
+                        await asyncio.sleep(0.1)
+                        now = time.monotonic()
+                        if self.player.busy:
+                            st.last = now
+                            self.show("speaking")
+                        elif st.awaiting and now - st.user_t > 0.7:
+                            self.show("thinking")
+                        else:
+                            self.show("listening")
+                        if st.ending and not self.player.busy and (st.ready or now - st.end_t > 6):
+                            return "ended by the assistant"
+                        if now - st.last > a.idle_timeout:
+                            return "silence"
+                        if now - started > a.max_session:
+                            return "time limit"
+
+                tasks = [asyncio.create_task(c()) for c in (send, receive, watch)]
+                done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                for t in pending:
+                    t.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+                reason = next(iter(done)).result()
+            self.show("idle")
+        except Exception as e:                             # network, key, quota, protocol: say so and go back to idle
+            log(f"session error: {type(e).__name__}: {str(e)[:300]}")
+            self.show("error", hold=3.0)
+        finally:
+            self.player.flush()
+            self.front.steer(None)
+            self.quiet_until = self.seconds + 1.5
+            self.in_session = False
+            self.listener = self.speaker = None
+            if self.spotify:
+                self.spotify.speaker = None
+            if self.spotify and a.duck > 0:
+                self.loop.run_in_executor(None, self.spotify.unduck)
+            tokens = f", {st.tokens} tokens" if st.tokens else ""
+            log(f"session closed ({reason}) after {time.monotonic() - started:.0f} s{tokens}")
+
+    async def handle(self, m, s, st, types):
+        now = time.monotonic()
+        sc = m.server_content
+        if sc:
+            if sc.interrupted:
+                self.player.flush()
+                log("interrupted by the user")
+            if sc.model_turn:
+                for part in sc.model_turn.parts or []:
+                    if part.inline_data and part.inline_data.data:
+                        self.player.play(part.inline_data.data)
+                        st.awaiting = False
+                        st.last = now
+            if sc.input_transcription and sc.input_transcription.text:
+                st.you += sc.input_transcription.text
+                st.awaiting, st.user_t, st.last = True, now, now
+            if sc.output_transcription and sc.output_transcription.text:
+                st.jarvis += sc.output_transcription.text
+            if sc.turn_complete or sc.interrupted:
+                if sc.turn_complete:
+                    self.player.end_of_turn()
+                    st.ready = st.ending
+                if self.a.transcripts:
+                    if st.you.strip():
+                        log(f"you:    {st.you.strip()}")
+                    if st.jarvis.strip():
+                        log(f"jarvis: {st.jarvis.strip()}")
+                st.you = st.jarvis = ""
+        if m.tool_call:
+            responses = []
+            for fc in m.tool_call.function_calls or []:
+                args = dict(fc.args or {})
+                log(f"tool call: {fc.name}({json.dumps(args, ensure_ascii=False)})")
+                if self.listener:                          # by now the whole request has been heard
+                    name, note = self.listener.who()
+                    if name != self.speaker:
+                        log(f"speaker after the request: {note}")
+                    self.speaker = name
+                    if self.spotify:
+                        self.spotify.speaker = name
+                if fc.name == "end_conversation":
+                    st.ending, st.end_t = True, now
+                    result = {"result": "ok"}
+                elif self.memory and fc.name in ("remember", "forget"):
+                    result = self.memory.call(fc.name, args)
+                elif self.timers and fc.name in {d["name"] for d in TIMER_TOOLS}:
+                    result = self.timers.call(fc.name, args)
+                elif self.ticktick and fc.name in self.ticktick.names:
+                    result = await asyncio.to_thread(self.ticktick.call, fc.name, args)   # HTTP to TickTick's MCP server
+                elif fc.name == "get_weather":
+                    result = await asyncio.to_thread(weather_tools.call, fc.name, args)   # HTTP to Open-Meteo
+                elif self.spotify and fc.name in {d["name"] for d in spotify_tools.DECLARATIONS}:
+                    result = await asyncio.to_thread(self.spotify.call, fc.name, args)   # HTTP to the speaker
+                else:
+                    result = {"error": f"unknown tool {fc.name}"}
+                if fc.name != "end_conversation":
+                    log(f"tool result: {json.dumps(result, ensure_ascii=False)[:300]}")
+                st.last = time.monotonic()
+                responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response=result))
+            await s.send_tool_response(function_responses=responses)
+        if m.go_away:
+            log("the server is closing the session")
+            st.ending, st.ready, st.end_t = True, True, now
+        if m.usage_metadata and m.usage_metadata.total_token_count:
+            st.tokens = m.usage_metadata.total_token_count
+
+    async def ring_when_due(self):
+        """Sound the chime when a timer or alarm is due, until "Hey Jarvis" or --ring-time has passed."""
+        while True:
+            await asyncio.sleep(0.5)
+            if not self.timers or self.in_session:         # one that comes due mid-conversation rings right after it
+                continue
+            ready = self.timers.due()
+            if not ready:
+                continue
+            log("ringing: " + "; ".join(Timers.describe(it) for it in ready))
+            self.ringing, started, next_chime = True, time.monotonic(), 0.0
+            self.show("alarm")
+            if self.spotify and self.a.duck > 0:           # the bell has to be heard over the music
+                self.loop.run_in_executor(None, self.spotify.duck, self.a.duck)
+            while self.ringing and not self.in_session and time.monotonic() - started < self.a.ring_time:
+                if time.monotonic() >= next_chime:         # 1.3 s of bell, then quiet so the wake word gets through
+                    self.player.play(self.chime)
+                    self.player.end_of_turn()
+                    next_chime = time.monotonic() + 3.0
+                await asyncio.sleep(0.1)
+            log("ringing stopped by the wake word" if not self.ringing or self.in_session else "ringing stopped by itself")
+            if not self.in_session:                        # otherwise the conversation brings the music back when it ends
+                self.player.flush()
+                self.show("idle")
+                if self.spotify and self.a.duck > 0:
+                    self.loop.run_in_executor(None, self.spotify.unduck)
+            self.ringing = False
+
+    async def run(self):
+        self.loop = asyncio.get_running_loop()
+        self.uplink = asyncio.Queue()
+        stop = asyncio.Event()
+        self.loop.add_signal_handler(signal.SIGUSR1, lambda: setattr(self, "force_wake", True))
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            self.loop.add_signal_handler(sig, stop.set)
+
+        def audio():
+            try:
+                self.audio_loop(live_blocks(self.a.device), CARD_RATE)
+            except BaseException as e:
+                log(f"audio stopped: {type(e).__name__}: {e}")
+            self.loop.call_soon_threadsafe(stop.set)
+
+        threading.Thread(target=audio, daemon=True).start()
+        ringer = asyncio.create_task(self.ring_when_due())
+        await stop.wait()
+        ringer.cancel()
+        if self.task and not self.task.done():
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
+        self.player.flush()
+
+
+def live_config(a, memory=None, timers=None, ticktick=None, speaker=None):
+    """The Live session setup, built fresh for every session so it carries the current time and memory.
+
+    Checked against the SDK's own types, so a wrong field fails here and not at the server.
+    """
+    from google.genai import types
+    prompt = open(a.prompt_file).read() if a.prompt_file else PROMPT
+    now = time.localtime()
+    prompt += (f"\nLige nu er det {WEEKDAYS[now.tm_wday]} den {now.tm_mday}. {MONTHS[now.tm_mon - 1]} {now.tm_year}, "
+               f"klokken {now.tm_hour:02d}:{now.tm_min:02d}.\n")
+    if speaker:
+        prompt += (f"Den der taler nu lyder som {speaker.capitalize()}. Det er gættet ud fra stemmens leje og kan være forkert, "
+                   "så brug det kun til at vælge hvis ting du slår op i, og nævn det ikke af dig selv.\n")
+    notes = memory.for_prompt() if memory else ""
+    if notes:
+        prompt += "\nDin hukommelse, det du har lært indtil nu:\n" + notes + "\n"
+    rang = timers.just_rang() if timers else []
+    if rang:
+        prompt += ("\nDette har lige ringet, og brugeren stoppede det ved at sige Hey Jarvis: " + "; ".join(rang) +
+                   ". Sig kort at det er færdigt, medmindre brugeren beder om noget andet.\n")
+    functions = [END_CONVERSATION] + weather_tools.DECLARATIONS + (list(MEMORY_TOOLS) if memory else [])
+    if timers:
+        functions += TIMER_TOOLS
+    taken = {f["name"] for f in functions} | ({d["name"] for d in spotify_tools.DECLARATIONS} if not a.no_music else set())
+    tasks = [d for d in (ticktick.declarations() if ticktick else []) if d["name"] not in taken]
+    if tasks:
+        functions += tasks
+        prompt += ("\nTickTick: brugerens opgaver, huskelister og indkøbslister ligger i TickTick, og du har værktøjer til det "
+                   "(dem hvis beskrivelse starter med TickTick). Brug dem når brugeren vil skrive noget på en liste, huske noget "
+                   "til senere, høre hvad der står på en liste eller hvad der skal gøres i dag, eller krydse noget af. "
+                   "Slå listerne op først hvis du ikke kender dem. Datoer er i tidszonen Europe/Copenhagen. "
+                   "Bekræft kort hvad du gjorde.\n")
+        shop = ticktick.cfg.get("shopping")
+        if shop:
+            prompt += (f"Indkøbslisten er TickTick-listen \"{shop['name']}\" (projekt-id {shop['project_id']}). Når brugeren vil "
+                       "have noget på indkøbslisten, så opret én opgave pr. vare i den liste, kun med varen som titel. "
+                       "Læs kun varerne op, ikke andre notater der måtte stå i listen.\n")
+    if not a.no_music:
+        functions += spotify_tools.DECLARATIONS
+        names = spotify_tools.account_names()
+        if names:
+            prompt += ("\nSpotify-konti med navn: " + ", ".join(names) + f". Siger brugeren for eksempel \"{names[0].capitalize()}s "
+                       f"playliste\", så sæt account til \"{names[0]}\".\n")
+    tools = [{"function_declarations": functions}]
+    if a.web_search:
+        tools.append({"google_search": {}})
+    config = {"response_modalities": ["AUDIO"], "system_instruction": prompt, "tools": tools,
+              "input_audio_transcription": {}, "output_audio_transcription": {}}
+    speech = {}
+    if a.voice:
+        speech["voice_config"] = {"prebuilt_voice_config": {"voice_name": a.voice}}
+    if a.language:
+        speech["language_code"] = a.language
+    if speech:
+        config["speech_config"] = speech
+    return types.LiveConnectConfig.model_validate(config)
+
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--device", default="hw:seeed8micvoicec", help="capture device (8 channels, 48 kHz)")
+    p.add_argument("--output", default="ac101", help="playback device for the assistant's voice")
+    p.add_argument("--wav", help="replay a recording instead of the live mics: wake word only, no LEDs, no cloud")
+    p.add_argument("--model", default="hey_jarvis", help="wake word: built-in name or path to an openWakeWord .tflite")
+    p.add_argument("--threshold", type=float, default=0.35,
+                   help="wake word score that triggers. 0.5 missed a Danish 'Hej Jarvis' said as part of a sentence (0.37)")
+    p.add_argument("--near-miss", type=float, default=0.15, help="log wake word scores from here up that did not trigger")
+    p.add_argument("--mic", type=int, default=1, choices=range(1, 7), help="mic used while the direction is unknown")
+    p.add_argument("--gain-db", type=float, default=12.0, help="software gain on the uplink and wake word feed")
+    p.add_argument("--cooldown", type=float, default=2.0, help="seconds to ignore after a wake word")
+    p.add_argument("--no-beam", action="store_true", help="keep one mic during a session instead of the six-mic beam")
+    p.add_argument("--no-echo-cancel", action="store_true")
+    p.add_argument("--half-duplex", action="store_true", help="mute the uplink while the assistant speaks (no barge-in)")
+    p.add_argument("--cloud-model", default=CLOUD_MODEL)
+    p.add_argument("--voice", help="prebuilt voice name; default is the API's own")
+    p.add_argument("--language", help="speech language code; default lets the model follow the prompt (Danish)")
+    p.add_argument("--prompt-file", help="system prompt to use instead of the built-in Danish one")
+    p.add_argument("--web-search", action="store_true", help="let the model look things up with Google Search")
+    p.add_argument("--no-music", action="store_true", help="leave out the Spotify tools")
+    p.add_argument("--no-memory", action="store_true", help="no long-term memory: nothing is read or saved")
+    p.add_argument("--no-timers", action="store_true", help="leave out timers and alarms")
+    p.add_argument("--no-ticktick", action="store_true", help="leave out the TickTick tools")
+    p.add_argument("--no-voices", action="store_true", help="do not guess who is speaking from the pitch of the voice")
+    p.add_argument("--ring-time", type=float, default=90.0, help="seconds a timer or alarm rings if nobody stops it")
+    p.add_argument("--duck", type=int, default=22, metavar="POINTS",
+                   help="how far the music volume (0..100) is turned down during a conversation; 0 leaves it alone")
+    p.add_argument("--volume", type=float, default=1.0, help="software volume of the assistant's voice, 0..1")
+    p.add_argument("--idle-timeout", type=float, default=8.0, help="seconds of silence before the session closes")
+    p.add_argument("--max-session", type=float, default=600.0)
+    p.add_argument("--no-transcripts", dest="transcripts", action="store_false", help="do not log what was said")
+    p.add_argument("--led-offset", type=float, default=0.0, help="azimuth in degrees where LED 0 sits")
+    p.add_argument("--led-reverse", action="store_true", help="LED numbers run clockwise")
+    p.add_argument("--no-leds", action="store_true")
+    p.add_argument("--verbose", action="store_true", help="print the peak wake word score every 2 s")
+    return p.parse_args(argv)
+
+
+def main():
+    a = parse_args()
+    if a.wav:
+        import wave
+        Assistant(a, voices=None if a.no_voices else Voices()).audio_loop(wav_blocks(a.wav), wave.open(a.wav).getframerate())
+        return
+    load_env("~/jarvis/.env")
+    memory = None if a.no_memory else Memory()
+    timers = None if a.no_timers else Timers()
+    voices = None if a.no_voices else Voices()
+    ticktick = None if a.no_ticktick else TickTick()       # offers nothing until ticktick_login.py has been run
+    if ticktick:
+        ticktick.keep_fresh()
+    spotify = None if a.no_music else spotify_tools.Spotify()
+    if spotify:
+        spotify.keep_fresh()
+    connect = None
+    if os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"):
+        from google import genai
+        # the Live endpoint only exists under v1beta; the SDK's default (v1) answers 404
+        client = genai.Client(http_options={"api_version": "v1beta"})
+        live_config(a, memory, timers, ticktick)           # fail now, not at the first wake word, if the setup is wrong
+        connect = lambda: client.aio.live.connect(model=a.cloud_model,
+                                                  config=live_config(a, memory, timers, ticktick, assistant.speaker))
+    ring = None
+    if not a.no_leds:
+        from leds import Ring
+        ring = Ring(a.led_offset, a.led_reverse)
+        ring.start()
+    assistant = Assistant(a, connect, ring, spotify, memory, timers, ticktick, voices)
+    log(f"listening for '{a.model}'; cloud session: {a.cloud_model if connect else 'OFF, no API key found'}")
+    try:
+        asyncio.run(assistant.run())
+    finally:
+        if ring:
+            ring.running = False
+            ring.join(timeout=1)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,12 @@
+[Unit]
+Description=Spotify volume slider to the receiver
+After=jarvis-player.service
+
+[Service]
+EnvironmentFile=%h/jarvis/player/receiver-volume.env
+ExecStart=%h/jarvis/player/receiver-volume -api http://localhost:3678 -receiver ${RECEIVER} -input ${INPUT} -max ${MAX} -start ${START}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

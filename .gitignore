@@ -1,0 +1,19 @@
+# this household's own settings (names, account ids, addresses) and anything secret
+pi/local/
+.env
+*token*.json
+
+# its own repo: https://github.com/vLX42/seeed-voicecard (branch v6.18)
+seeed-voicecard/
+
+# test recordings from the living room
+recordings/
+
+# rebuilt by case/jarvis_case.py; only the print files, the STEP file and the report are kept
+case/out/assembly/
+case/out/section/
+
+__pycache__/
+*.pyc
+.DS_Store
+.claude/

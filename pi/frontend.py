@@ -1,0 +1,159 @@
+"""Mic front end for the ReSpeaker 6-Mic array: capture, beam, echo cancellation, wake word.
+
+The card runs at 48 kHz (so the speaker output keeps full quality) and everything
+here works at 16 kHz mono blocks of 80 ms:
+
+    8 ch 48 kHz  ->  16 kHz  ->  beam of the 6 mics  ->  echo cancel against ch 7-8  ->  gain  ->  uplink
+
+Channels 7-8 are the HAT's own playback loopback, sampled by the same ADC clock as
+the mics, which makes them an exact reference for the echo canceller.
+"""
+import queue
+import subprocess
+import threading
+import time
+import wave
+
+import numpy as np
+import soxr
+from livekit import rtc
+from pyopen_wakeword import Model, OpenWakeWord, OpenWakeWordFeatures
+
+from doa import Beam
+
+RATE = 16000
+CARD_RATE = 48000
+CHANNELS = 8            # 1-6 mics, 7-8 playback loopback
+CHUNK = 1280            # 80 ms at 16 kHz, the wake word model's step
+FRAME = 160             # 10 ms, the echo canceller's step
+
+
+def log(msg):
+    print(f"{time.strftime('%H:%M:%S')}  {msg}", flush=True)
+
+
+def live_blocks(device):
+    """Raw 48 kHz 8-channel S32 blocks of 80 ms from arecord, read in its own thread.
+
+    A slow moment downstream must never back up the sound card: an overrun on this
+    card cannot be recovered in place, so if arecord stops it is started again.
+    """
+    cmd = ["arecord", "-q", "-D", device, "-f", "S32_LE", "-r", str(CARD_RATE), "-c", str(CHANNELS), "-t", "raw"]
+    size = CHUNK * (CARD_RATE // RATE) * CHANNELS * 4
+    blocks = queue.Queue(maxsize=125)                      # 10 s of audio
+    state = {"proc": None, "stop": False}
+
+    def pump():
+        while not state["stop"]:
+            state["proc"] = proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+            while True:
+                raw = proc.stdout.read(size)
+                if len(raw) < size:
+                    break
+                try:
+                    blocks.put_nowait(raw)
+                except queue.Full:
+                    pass                                   # far behind: drop, never block the card
+            blocks.put(proc.wait())                        # an int marks a restart
+            time.sleep(1.0)
+
+    threading.Thread(target=pump, daemon=True).start()
+    failures = 0
+    try:
+        while True:
+            item = blocks.get()
+            if isinstance(item, int):
+                failures += 1
+                if failures > 10:
+                    raise SystemExit(f"arecord keeps stopping (exit {item}), giving up")
+                if not state["stop"]:
+                    log(f"arecord stopped (exit {item}), restarting")
+                continue
+            failures = 0
+            yield item
+    finally:
+        state["stop"] = True
+        if state["proc"]:
+            state["proc"].terminate()
+
+
+def wav_blocks(path):
+    """Replay a recording: 8 channels, S32, at 48 kHz (as the card gives it) or 16 kHz."""
+    w = wave.open(path)
+    assert (w.getnchannels(), w.getsampwidth()) == (CHANNELS, 4) and w.getframerate() in (RATE, CARD_RATE)
+    frames = CHUNK * w.getframerate() // RATE
+    while True:
+        raw = w.readframes(frames)
+        if len(raw) < frames * CHANNELS * 4:
+            return
+        yield raw
+
+
+class EchoCanceller:
+    """WebRTC echo cancellation (AEC3) with the loopback channels as the reference."""
+
+    def __init__(self):
+        self.apm = rtc.AudioProcessingModule(echo_cancellation=True, high_pass_filter=True)
+
+    def process(self, mic, ref):
+        """mic, ref: int16 arrays, a whole number of 10 ms frames. Returns the cleaned mic."""
+        out = np.empty_like(mic)
+        for i in range(0, len(mic), FRAME):
+            self.apm.process_reverse_stream(rtc.AudioFrame(ref[i:i + FRAME].tobytes(), RATE, 1, FRAME))
+            frame = rtc.AudioFrame(mic[i:i + FRAME].tobytes(), RATE, 1, FRAME)
+            self.apm.set_stream_delay_ms(0)                # the reference is sample-aligned with the mics
+            self.apm.process_stream(frame)
+            out[i:i + FRAME] = np.frombuffer(frame.data, np.int16)
+        return out
+
+
+def to_int16(x):
+    return np.clip(x * 32768, -32768, 32767).astype(np.int16)
+
+
+class FrontEnd:
+    def __init__(self, gain_db=12.0, mic=1, echo_cancel=True):
+        self.gain = 10 ** (gain_db / 20)
+        self.beam = Beam(mic)
+        self.aec = EchoCanceller() if echo_cancel else None
+        self.down = soxr.ResampleStream(CARD_RATE, RATE, CHANNELS, dtype="float32", quality="HQ")
+        self.pending = np.zeros((0, CHANNELS), np.float32)
+
+    def steer(self, azimuth):
+        self.beam.steer(azimuth)
+
+    def feed(self, raw, rate=CARD_RATE):
+        """Raw S32 8-channel bytes in, a list of (mics float (1280, 6), uplink int16 (1280,), reference level) out."""
+        x = np.frombuffer(raw, "<i4").reshape(-1, CHANNELS).astype(np.float32) / 2**31
+        if rate != RATE:
+            x = self.down.resample_chunk(x)
+        self.pending = np.concatenate([self.pending, x])
+        out = []
+        while len(self.pending) >= CHUNK:
+            block, self.pending = self.pending[:CHUNK], self.pending[CHUNK:]
+            mics, ref = block[:, :6], block[:, 6:].mean(axis=1)
+            y = to_int16(self.beam.process(mics))
+            if self.aec:
+                y = self.aec.process(y, to_int16(ref))
+            up = np.clip(y.astype(np.float32) * self.gain, -32768, 32767).astype("<i2")
+            out.append((mics, up, float(np.sqrt((ref ** 2).mean()))))
+        return out
+
+
+class WakeWord:
+    def __init__(self, model="hey_jarvis", threshold=0.5):
+        try:
+            self.oww = OpenWakeWord.from_builtin(Model(model))
+        except ValueError:
+            self.oww = OpenWakeWord.from_model(model)
+        self.features = OpenWakeWordFeatures.from_builtin()
+        self.threshold = threshold
+        self.score(bytes(CHUNK * 2))          # the feature model starts with 8 s of silence to chew through
+
+    def score(self, pcm):
+        """16 kHz mono int16 bytes in, the highest wake word probability seen in them out."""
+        best = 0.0
+        for emb in self.features.process_streaming(pcm):
+            for prob in self.oww.process_streaming(emb):
+                best = max(best, float(prob))
+        return best

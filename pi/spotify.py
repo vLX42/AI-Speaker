@@ -1,0 +1,505 @@
+"""Spotify tools for Jarvis, on top of the Spotify player on this Pi.
+
+The player is go-librespot (the same program the old "Stuen Deluxe" speaker ran),
+and its HTTP API does the playing: start anything by its Spotify URI, pause, skip,
+and set the volume (which the receiver-volume bridge passes on to the Pioneer).
+
+Where the music is looked up:
+1. The library of the account that is active on the player: playlists, saved albums,
+   followed artists, Liked Songs. No Spotify developer app and no extra login.
+2. All of Spotify, through Spotify's official Web API search. This needs the user's own
+   Spotify developer app: SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET in ~/jarvis/.env.
+   Without them only the library is searched.
+When nothing matches by spelling, the names of the user's own playlists are handed to the
+model, so it can pick by meaning ("julemusik" -> "Christmas Classics").
+
+Two accounts: the player holds whichever account last picked it in a Spotify app.
+Each time an account is active, its library is saved here, so both libraries can be
+searched whoever is active. Playback always runs under the active account, so a private
+playlist of the other account may refuse to start.
+
+Settings (optional) in ~/jarvis/spotify.json:
+    {"speaker": "http://127.0.0.1:3678", "accounts": {"anna": "<her Spotify username>", "bo": "<his Spotify username>"},
+     "default": null, "market": "DK"}
+"accounts" names an account by its Spotify username; without it there are no named accounts. "default" is the username used when
+no account is named; null means whoever is using Spotify on the speaker right now (if an
+account without a name has been seen, the most recent of those instead).
+"""
+import base64
+import difflib
+import json
+import os
+import re
+import threading
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+
+SETTINGS = "~/jarvis/spotify.json"
+CACHE = "~/jarvis/spotify_cache.json"
+DEFAULTS = {"speaker": "http://127.0.0.1:3678", "accounts": {},
+            "default": None, "market": "DK",
+            "spotify_api": "https://api.spotify.com", "spotify_accounts": "https://accounts.spotify.com"}
+MAX_AGE = 600           # seconds before the active account's library is fetched again
+
+
+def account_names(settings=SETTINGS):
+    """The names given to Spotify accounts in the settings file, for the assistant's instructions."""
+    try:
+        return list(json.load(open(os.path.expanduser(settings))).get("accounts") or {})
+    except (OSError, ValueError):
+        return list(DEFAULTS["accounts"])
+KINDS = ["playlist", "album", "artist", "track"]
+
+_KIND = {"type": "STRING", "enum": KINDS + ["liked"],
+         "description": "What the user asked for, when their wording tells you: playlist, album, artist, track, or "
+                        "liked for their Liked Songs. Leave empty when unsure."}
+_ACCOUNT = {"type": "STRING", "description": "Whose library to look in first. Leave empty and the library of the person "
+                                             "speaking is used (recognised by voice), or else of whoever is using "
+                                             "Spotify on the speaker. "
+                                             "When the user says whose playlists they mean, use that person's "
+                                             "account name (the known names are in your instructions)."}
+DECLARATIONS = [
+    {
+        "name": "play_music",
+        "description": "Find music and start playing it on the living-room speaker: a playlist, album, artist or song. "
+                       "It looks in the user's own Spotify library first, then in all of Spotify. Pass what you heard, "
+                       "matching is fuzzy. If nothing matches clearly, nothing is played and you get candidates plus the "
+                       "names of the user's own playlists: pick the one that fits what they meant (for example a "
+                       "Christmas playlist for 'julemusik') and call this again with that exact name, or ask the user.",
+        "parameters": {"type": "OBJECT", "required": ["query"], "properties": {
+            "query": {"type": "STRING", "description": "Name of the playlist, album, artist or song, or a mood or genre"},
+            "kind": _KIND, "account": _ACCOUNT,
+            "shuffle": {"type": "BOOLEAN", "description": "true to shuffle, false to play in order; omit to keep the current setting"},
+        }},
+    },
+    {
+        "name": "find_music",
+        "description": "Search for music without playing anything: the user's library and, when available, all of "
+                       "Spotify. Also use it to tell the user which playlists they have.",
+        "parameters": {"type": "OBJECT", "required": ["query"], "properties": {
+            "query": {"type": "STRING", "description": "Words to look for; empty string lists the user's own playlists"},
+            "kind": _KIND, "account": _ACCOUNT,
+        }},
+    },
+    {
+        "name": "music_control",
+        "description": "Control what is playing on the living-room speaker.",
+        "parameters": {"type": "OBJECT", "required": ["action"], "properties": {
+            "action": {"type": "STRING", "enum": ["pause", "resume", "next", "previous"]},
+        }},
+    },
+    {
+        "name": "set_volume",
+        "description": "Set the music volume on the living-room receiver. Give either level or change.",
+        "parameters": {"type": "OBJECT", "properties": {
+            "level": {"type": "INTEGER", "description": "Absolute volume, 0 to 100"},
+            "change": {"type": "INTEGER", "description": "Relative change, e.g. 10 for louder or -10 for quieter"},
+        }},
+    },
+    {
+        "name": "now_playing",
+        "description": "What is playing on the living-room speaker right now, and the current volume.",
+    },
+]
+
+
+def norm(text):
+    """Lower case, Danish letters and accents folded, punctuation dropped: 'Søndags-Hygge!' -> 'sondags hygge'."""
+    text = text.casefold().replace("æ", "ae").replace("ø", "o").replace("å", "a")
+    text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]+", " ", text).strip()
+
+
+def word_score(w, x):
+    """How well a spoken word is found in a word of the name. A shared beginning counts,
+    because Danish glues words together: 'julemusik' should find 'Jul' and 'Julehits'."""
+    ratio = difflib.SequenceMatcher(None, w, x).ratio()
+    common = len(os.path.commonprefix([w, x]))
+    if common >= 3 and common >= 0.75 * min(len(w), len(x)):
+        ratio = max(ratio, 0.8)
+    return ratio
+
+
+def match_score(query, name):
+    """0..1. Tolerates misheard words and a query that is only part of the name."""
+    a, b = norm(query), norm(name)
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    whole = difflib.SequenceMatcher(None, a, b).ratio()
+    words = b.split()
+    per_word = [max(word_score(w, x) for x in words) for w in a.split()]
+    covered = sum(per_word) / len(per_word)                # how well each spoken word is found in the name
+    return max(whole, 0.92 * covered * (0.85 + 0.15 * min(1.0, len(a) / len(b))))
+
+
+class Spotify:
+    def __init__(self, settings=SETTINGS, cache=CACHE):
+        self.cfg = dict(DEFAULTS)
+        try:
+            self.cfg.update(json.load(open(os.path.expanduser(settings))))
+        except (OSError, ValueError):
+            pass
+        self.cache_path = os.path.expanduser(cache)
+        try:
+            self.cache = json.load(open(self.cache_path))
+        except (OSError, ValueError):
+            self.cache = {}
+        self.lock = threading.Lock()
+        self.web_token, self.web_token_until = None, 0.0
+        self.vol_lock = threading.Lock()
+        self.speaker = None                                # who is talking to Jarvis right now, when the voice tells
+        self.ducked = None                                 # {"restore": level, "low": level} while a conversation runs
+
+    def keep_fresh(self, every=MAX_AGE):
+        """Save the active account's library now and then, so both accounts' libraries are known
+        without anyone having to ask for music while their account happens to be the active one."""
+        def loop():
+            while True:
+                try:
+                    self.refresh()
+                except Exception:
+                    pass                                   # player off or unreachable: try again next round
+                time.sleep(every)
+        threading.Thread(target=loop, daemon=True).start()
+
+    # ---- player API
+
+    def api(self, method, path, body=None, timeout=20):
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(self.cfg["speaker"] + path, data=data, method=method,
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                raw = r.read()
+                return r.status, (json.loads(raw) if raw else None)
+        except urllib.error.HTTPError as e:
+            return e.code, None
+        except OSError:                                    # player not running or not reachable
+            return None, None
+
+    def status(self):
+        code, body = self.api("GET", "/status")
+        return body if code == 200 else None
+
+    def pages(self, path):
+        items, offset = [], 0
+        while True:
+            code, page = self.api("GET", f"{path}?offset={offset}&limit=500", timeout=60)
+            if code != 200:
+                return items
+            items += page["items"]
+            offset += len(page["items"])
+            if not page["items"] or offset >= page["total"]:
+                return items
+
+    # ---- libraries, one saved copy per account
+
+    def refresh(self, force=False):
+        """Save the active account's library. Returns its username, or None without a session."""
+        with self.lock:
+            return self._refresh(force)
+
+    def _refresh(self, force):
+        st = self.status()
+        if not st or not st.get("username"):
+            return None
+        user = st["username"]
+        entry = self.cache.get(user)
+        if force or not entry or "items" not in entry or time.time() - entry["fetched"] > MAX_AGE:
+            items = [{"kind": "playlist", "name": p["name"], "uri": p["uri"], "by": p["owner_username"], "tracks": p["length"]}
+                     for p in self.pages("/library/playlists")]
+            if items:                                      # albums and artists only once the main listing worked
+                items += [{"kind": "album", "name": a["name"], "uri": a["uri"], "by": ", ".join(a["artist_names"])}
+                          for a in self.pages("/library/albums")]
+                items += [{"kind": "artist", "name": a["name"], "uri": a["uri"], "by": ""}
+                          for a in self.pages("/library/artists")]
+                self.cache[user] = {"fetched": time.time(), "items": items}
+        if user in self.cache:
+            self.cache[user]["seen"] = time.time()
+            with open(self.cache_path, "w") as f:
+                json.dump(self.cache, f)
+        return user
+
+    def username_for(self, account, active):
+        """Which saved library to search. Returns (username, label) or (None, what went wrong)."""
+        named = self.cfg["accounts"]
+        key = norm(account or "").replace(" ", "")
+        if not key and self.speaker in named and self.library(named[self.speaker]):
+            return named[self.speaker], self.speaker       # nobody named: the library of the person speaking
+        if key in ("", "default", "standard", "normal"):
+            if self.cfg.get("default"):
+                return self.cfg["default"], "default"
+            unnamed = [u for u in self.cache if u not in named.values()]
+            if unnamed:
+                return max(unnamed, key=lambda u: self.cache[u].get("seen", 0)), "default"
+            if active:
+                return active, "active"                    # only named accounts seen so far: use the active one
+            if self.cache:                                 # no session either: the library seen last
+                return max(self.cache, key=lambda u: self.cache[u].get("seen", 0)), "last used"
+            return None, "the speaker has no Spotify session and no library is saved yet"
+        for name, user in named.items():
+            n = norm(name).replace(" ", "")
+            if key in (n, n + "s") or key.startswith(n):   # "anna", "annas", "anna's"
+                return user, name
+        return None, f"no account called '{account}'; known: default, {', '.join(named)}"
+
+    def library(self, user):
+        entry = self.cache.get(user) or {}
+        if "items" in entry:
+            return entry["items"]
+        return [{"kind": "playlist", "name": p["name"], "uri": p["uri"], "by": p["owner"], "tracks": p["tracks"]}
+                for p in entry.get("playlists", [])] or None       # a copy saved by the first version
+
+    def search(self, query, account=None, kind=None, limit=5):
+        """Fuzzy search in one saved library. Returns (username, label, hits); hits is None when nothing is saved."""
+        active = self.refresh()
+        user, label = self.username_for(account, active)
+        if user is None:
+            return None, label, []
+        return user, label, self.search_in(user, query, kind, limit)
+
+    def search_in(self, user, query, kind=None, limit=5):
+        """Fuzzy search in one saved library. None when that library is not saved."""
+        items = self.library(user)
+        if items is None:
+            return None
+        best = {}
+        for p in items:
+            if kind and p["kind"] != kind:
+                continue
+            s = match_score(query, p["name"])
+            if p["kind"] == "album" and p["by"]:           # "Abbey Road med Beatles"
+                s = max(s, 0.97 * match_score(query, p["name"] + " " + p["by"]))
+            s += 0.03 if p["by"] == user else 0.0          # the user's own playlists win ties
+            if p["uri"] not in best or s > best[p["uri"]][0]:
+                best[p["uri"]] = (s, p)
+        ranked = sorted(best.values(), key=lambda x: -x[0])[:limit]
+        return [dict(p, score=round(min(s, 1.0), 2)) for s, p in ranked if s >= 0.6]
+
+    @staticmethod
+    def clear(hits):
+        """The top hit, when it is good enough to act on without asking."""
+        if not hits:
+            return None
+        top = hits[0]
+        ok = top["score"] >= 0.75 and (len(hits) == 1 or top["score"] - hits[1]["score"] >= 0.08
+                                       or norm(hits[1]["name"]) == norm(top["name"]))
+        return top if ok else None
+
+    def others(self, user):
+        """The other saved libraries, as (username, what to call it): the household's other accounts."""
+        names = {u: n for n, u in self.cfg["accounts"].items()}
+        return [(u, names.get(u, "default")) for u in self.cache if u != user and self.library(u)]
+
+    def own_playlists(self, user, limit=300):
+        """Playlist names for the model to choose from by meaning: the user's own first, then the ones they
+        follow from other people. Spotify's own radios and mixes are left out, there are hundreds."""
+        lists = [p for p in self.library(user) or [] if p["kind"] == "playlist" and p["by"] != "spotify"]
+        names = [p["name"] for p in lists if p["by"] == user] + [p["name"] for p in lists if p["by"] != user]
+        return list(dict.fromkeys(names))[:limit]
+
+    # ---- all of Spotify, through the official Web API with the user's own developer app
+
+    def catalog(self, query, kinds=None, limit=5):
+        """Search all of Spotify. Returns hits per kind, or None when no developer app is set up."""
+        cid, secret = os.environ.get("SPOTIFY_CLIENT_ID"), os.environ.get("SPOTIFY_CLIENT_SECRET")
+        if not cid or not secret:
+            return None
+        if time.time() > self.web_token_until:
+            req = urllib.request.Request(self.cfg["spotify_accounts"] + "/api/token", data=b"grant_type=client_credentials",
+                                         headers={"Authorization": "Basic " + base64.b64encode(f"{cid}:{secret}".encode()).decode(),
+                                                  "Content-Type": "application/x-www-form-urlencoded"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                t = json.load(r)
+            self.web_token, self.web_token_until = t["access_token"], time.time() + t.get("expires_in", 3600) - 60
+        kinds = kinds or KINDS
+        url = self.cfg["spotify_api"] + "/v1/search?" + urllib.parse.urlencode(
+            {"q": query, "type": ",".join(kinds), "market": self.cfg["market"], "limit": limit})
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": "Bearer " + self.web_token}), timeout=10) as r:
+            data = json.load(r)
+        hits = []
+        for kind in kinds:
+            for it in (data.get(kind + "s") or {}).get("items") or []:
+                if not it:                                 # the API leaves holes for items it will not show
+                    continue
+                by = ", ".join(a["name"] for a in it.get("artists") or []) or ((it.get("owner") or {}).get("display_name") or "")
+                hits.append({"kind": kind, "name": it["name"], "uri": it["uri"], "by": by})
+        return hits
+
+    @staticmethod
+    def brief(p):
+        return {k: p[k] for k in ("kind", "name", "by", "tracks") if p.get(k)}
+
+    # ---- the tools
+
+    def find_music(self, query, kind=None, account=None):
+        kind = kind if kind in KINDS else None
+        user, label, hits = self.search(query, account, kind, limit=8)
+        if user is None:
+            return {"error": label}
+        if hits is None:
+            return {"error": f"The {label} account's library is not saved yet. It has to be the active account "
+                             f"on the speaker once: pick this speaker in that account's Spotify app."}
+        out = {"account": label, "library": [self.brief(p) for p in hits]}
+        if not hits or hits[0]["score"] < 0.75:
+            out["own_playlists"] = self.own_playlists(user)
+            if not norm(account or ""):                    # no account asked for: show the household's other library too
+                for other, name in self.others(user):
+                    out.setdefault("other_libraries", {})[name] = {
+                        "matches": [self.brief(p) for p in self.search_in(other, query, kind, limit=8) or []],
+                        "playlists": self.own_playlists(other, limit=150)}
+            out["hint"] = "no close match by name: choose from own_playlists by meaning, or search again with other words for the same thing, also in English"
+        try:
+            found = self.catalog(query, [kind] if kind else None) if norm(query) else []
+        except Exception as e:
+            found, out["spotify_search_error"] = [], f"{type(e).__name__}: {e}"
+        if found is None:
+            out["all_of_spotify"] = "not set up: only the library can be searched"
+        elif found:
+            out["all_of_spotify"] = [self.brief(p) for p in found]
+        return out
+
+    def start(self, item, label, shuffle):
+        if not self.status():
+            return {"played": False, "reason": "the speaker has no Spotify session; someone has to pick this speaker "
+                                               "in a Spotify app once", "found": self.brief(item)}
+        if shuffle is not None:
+            self.api("POST", "/player/shuffle_context", {"shuffle_context": bool(shuffle)})
+        code, _ = self.api("POST", "/player/play", {"uri": item["uri"]})
+        if code != 200:
+            return {"played": False, "reason": f"the speaker refused to start it (HTTP {code})", "found": self.brief(item)}
+        return {"played": True, "playing": self.brief(item), "from": label}
+
+    def play_music(self, query, kind=None, account=None, shuffle=None):
+        if kind == "liked" or norm(query) in ("liked songs", "liked", "mine favoritter", "favoritter", "yndlingssange",
+                                              "sange jeg kan lide", "de sange jeg kan lide"):
+            st = self.status()
+            if not st:
+                return {"played": False, "reason": "the speaker has no Spotify session"}
+            liked = {"kind": "playlist", "name": "Liked Songs", "by": "", "uri": f"spotify:user:{st['username']}:collection"}
+            return self.start(liked, "liked songs of the active account", shuffle)
+        kind = kind if kind in KINDS else None
+        user, label, hits = self.search(query, account, kind)
+        if user is None:
+            return {"error": label}
+        hits = hits or []
+        if self.clear(hits):
+            return self.start(hits[0], f"the {label} library", shuffle)
+        elsewhere = {}
+        if not norm(account or ""):                        # no account asked for: the household's other library is next
+            for other, name in self.others(user):
+                found = self.search_in(other, query, kind) or []
+                if self.clear(found):
+                    return self.start(found[0], f"the {name} library (nothing matched in the {label} one)", shuffle)
+                elsewhere[name] = {"candidates": [self.brief(p) for p in found], "playlists": self.own_playlists(other, limit=150)}
+        try:
+            found = self.catalog(query, [kind] if kind else None)
+        except Exception as e:
+            return {"played": False, "reason": f"Spotify search failed: {type(e).__name__}: {e}",
+                    "candidates": [self.brief(p) for p in hits]}
+        if found:
+            # Spotify ranks each kind well; across kinds take the name closest to what was said
+            order = {"artist": 0, "track": 1, "album": 2, "playlist": 3}
+            first = {}
+            for p in found:
+                first.setdefault(p["kind"], p)
+            pick = max(first.values(), key=lambda p: (round(match_score(query, p["name"]), 1), -order[p["kind"]]))
+            return self.start(pick, "Spotify search", shuffle)
+        out = {"played": False, "candidates": [self.brief(p) for p in hits], "own_playlists": self.own_playlists(user),
+               "reason": "no clear match by name. Pick what fits the request from candidates or own_playlists (think of "
+                         "other words for the same thing, also in English) and call play_music again with that exact "
+                         "name, or ask the user."}
+        if elsewhere:
+            out["other_libraries"] = elsewhere
+            out["reason"] += " other_libraries holds the household's other Spotify library: those playlists can be played too."
+        if found is None:
+            out["note"] = "all-of-Spotify search is not set up, so only the user's library can be played"
+        return out
+
+    def duck(self, points):
+        """Turn playing music down for the length of a conversation. Does nothing when nothing plays."""
+        with self.vol_lock:
+            st = self.status()
+            if self.ducked or not st or st.get("paused") or st.get("stopped"):
+                return None
+            code, vol = self.api("GET", "/player/volume")
+            if code != 200:
+                return None
+            now, top = vol["value"], vol["max"]
+            low = max(min(now, round(0.05 * top)), now - round(points * top / 100))
+            if low >= now:
+                return None
+            self.api("POST", "/player/volume", {"volume": low})
+            self.ducked = {"restore": now, "low": low}
+            return self.ducked
+
+    def unduck(self):
+        """Bring the music back to where it was, or to what the user asked for meanwhile."""
+        with self.vol_lock:
+            d, self.ducked = self.ducked, None
+            if not d:
+                return None
+            code, vol = self.api("GET", "/player/volume")
+            if code != 200 or abs(vol["value"] - d["low"]) > 2:    # someone moved the volume by hand meanwhile: leave it
+                return None
+            self.api("POST", "/player/volume", {"volume": d["restore"]})
+            return d["restore"]
+
+    def music_control(self, action):
+        path = {"pause": "/player/pause", "resume": "/player/resume", "next": "/player/next", "previous": "/player/prev"}.get(action)
+        if not path:
+            return {"error": f"unknown action '{action}'"}
+        code, _ = self.api("POST", path, {} if action == "next" else None)
+        return {"ok": code == 200, "action": action}
+
+    def set_volume(self, level=None, change=None):
+        code, vol = self.api("GET", "/player/volume")
+        if code != 200:
+            return {"error": "the speaker did not answer"}
+        top = vol["max"]
+        with self.vol_lock:
+            d = self.ducked
+            if d and (level is not None or change is not None):   # turned down for the conversation: change what it returns to
+                want = round(int(level) * top / 100) if level is not None else d["restore"] + round(int(change) * top / 100)
+                d["restore"] = max(0, min(top, want))
+                return {"ok": True, "volume": round(100 * d["restore"] / top),
+                        "note": "the music is turned down while we talk; this level applies when the conversation ends"}
+        if level is not None:
+            body = {"volume": max(0, min(top, round(int(level) * top / 100)))}
+        elif change is not None:
+            body = {"volume": max(-vol["value"], min(top - vol["value"], round(int(change) * top / 100))), "relative": True}
+        else:
+            return {"error": "give level or change"}
+        code, _ = self.api("POST", "/player/volume", body)
+        _, now = self.api("GET", "/player/volume")
+        return {"ok": code == 200, "volume": round(100 * now["value"] / now["max"]) if now else None}
+
+    def now_playing(self):
+        st = self.status()
+        if not st:
+            return {"playing": False, "reason": "no Spotify session on the speaker"}
+        track = st.get("track") or {}
+        return {"playing": not st.get("paused") and not st.get("stopped"), "track": track.get("name"),
+                "artists": track.get("artist_names"), "album": track.get("album_name"),
+                "volume": round(100 * st["volume"] / st["volume_steps"]) if st.get("volume_steps") else None,
+                "shuffle": st.get("shuffle_context")}
+
+    def call(self, name, args):
+        """Run one tool by name. Never raises: the model gets the error as text."""
+        tools = {"play_music": self.play_music, "find_music": self.find_music,
+                 "music_control": self.music_control, "set_volume": self.set_volume, "now_playing": self.now_playing}
+        try:
+            return tools[name](**args)
+        except Exception as e:
+            return {"error": f"{type(e).__name__}: {e}"}
+
+
+if __name__ == "__main__":
+    import sys
+    sp = Spotify()
+    print(json.dumps(sp.call(sys.argv[1], json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}), ensure_ascii=False, indent=1))

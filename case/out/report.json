@@ -1,0 +1,142 @@
+{
+ "parts": {
+  "body_lower": {
+   "valid": true,
+   "solids": 1,
+   "volume_cm3": 136.0,
+   "size_mm": [
+    150.0,
+    150.0,
+    49.0
+   ]
+  },
+  "feet": {
+   "valid": true,
+   "solids": 1,
+   "volume_cm3": 43.7,
+   "size_mm": [
+    137.0,
+    137.0,
+    23.0
+   ]
+  },
+  "body_upper": {
+   "valid": true,
+   "solids": 1,
+   "volume_cm3": 137.8,
+   "size_mm": [
+    154.6,
+    149.3,
+    43.4
+   ]
+  },
+  "lid": {
+   "valid": true,
+   "solids": 1,
+   "volume_cm3": 45.8,
+   "size_mm": [
+    149.3,
+    149.3,
+    14.0
+   ]
+  },
+  "light_ring": {
+   "valid": true,
+   "solids": 1,
+   "volume_cm3": 2.4,
+   "size_mm": [
+    89.1,
+    89.0,
+    1.6
+   ]
+  },
+  "port_12mm": {
+   "valid": true,
+   "solids": 1,
+   "volume_cm3": 4.9,
+   "size_mm": [
+    22.0,
+    22.0,
+    37.0
+   ]
+  }
+ },
+ "levels": {
+  "speaker_lowest": 17.5,
+  "baffle_under": 23.0,
+  "speaker_floor": 28.0,
+  "joint": 72.0,
+  "pi_board_under": 81.0,
+  "mic_array_top": 107.6,
+  "lid_under": 113.6,
+  "top": 116.8,
+  "lid_seam": 108.6
+ },
+ "overlaps_mm3": {
+  "body_lower / port_12mm": 1.2
+ },
+ "clearance_mm": {
+  "pi to upper body": 1.5,
+  "mic array to upper body": 11.1,
+  "mic array to lid (the mic tubes)": 1.5,
+  "hat to upper body": 1.5,
+  "usb-c plug to upper body": 1.1,
+  "hdmi plug to upper body": 1.14,
+  "network plug to upper body": 2.5,
+  "speaker magnet to the floor above": 19.0,
+  "speaker basket to the hole in the baffle, bosses, walls": 1.25,
+  "speaker basket to port tube": 8.0,
+  "speaker frame to the port's rim": 4.25,
+  "speaker frame to the feet": 4.75,
+  "sealing rim around the baffle hole, narrowest": 2.5,
+  "speaker screw hole to the edge of the baffle hole": 5.15,
+  "speaker cone to deflector tip": 7.5,
+  "port top to the floor above": 12.0,
+  "leds to lid": 2.34
+ },
+ "speaker_room_litres": 0.585,
+ "port_tuning_hz": {
+  "port_14mm": 128,
+  "port_12mm": 112,
+  "port_10mm": 95
+ },
+ "exit_area_vs_cone_area": {
+  "cone_mm2": 1257,
+  "ring_under_the_speaker_frame_mm2": 2420,
+  "open_part_between_feet": 0.81
+ },
+ "speaker_as_modelled": {
+  "spk_frame_a": 53.5,
+  "spk_frame_b": 55.0,
+  "spk_hole_a": 39.5,
+  "spk_hole_b": 47.0,
+  "spk_cutout": 48.5,
+  "spk_flange": 3.0,
+  "spk_front": 2.5,
+  "spk_rear": 30.0,
+  "spk_magnet_d": 28.5,
+  "spk_rot": 45.0
+ },
+ "speaker_screw_holes_xy": [
+  [
+   -2.65,
+   30.58
+  ],
+  [
+   -30.58,
+   2.65
+  ],
+  [
+   2.65,
+   -30.58
+  ],
+  [
+   30.58,
+   -2.65
+  ]
+ ],
+ "outside_mm": {
+  "diameter": 150.0,
+  "height": 116.8
+ }
+}

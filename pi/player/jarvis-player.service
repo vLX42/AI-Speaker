@@ -1,0 +1,10 @@
+[Unit]
+Description=Spotify player (go-librespot)
+
+[Service]
+ExecStart=%h/jarvis/player/go-librespot --config_dir %h/jarvis/player
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

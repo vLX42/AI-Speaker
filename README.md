@@ -1,0 +1,94 @@
+# Jarvis
+
+A home-made smart speaker that speaks Danish. Raspberry Pi 4, a ReSpeaker 6-mic array on top, a small
+speaker firing down, all in a 3D printed case.
+
+![Jarvis with the ring glowing orange](case/renders/hero.jpg)
+
+**Where it stands:** the software runs on the Pi every day. The case is designed and the print files
+are here, but nothing is printed yet. Every picture on this page is a render of the model, not a photo.
+
+## How it is going to look
+
+150 mm wide, 117 mm tall, black PLA with a clear ring over the 12 LEDs. The ring glows orange when
+nobody is talking to it, and shows where it hears you from when you do.
+
+| From above | Back | Below |
+|---|---|---|
+| ![From above](case/renders/top.jpg) | ![Back](case/renders/back.jpg) | ![From below](case/renders/under.jpg) |
+| Six small holes in the lid, one over each mic | Network, one HDMI and USB-C come out here | The speaker, screwed on from the outside, and the bass port |
+
+### Inside
+
+![Cut through the middle](case/renders/section.jpg)
+
+Two rooms. The speaker sits at the bottom and fires down at a cone that spreads the sound out
+between the four feet. Its back side is a closed 0.59 litre room with a tuned port (bass reflex).
+The Pi, the HAT and the mic board sit in their own room above, with only a thin speaker wire going
+between the two.
+
+![All the parts](case/renders/exploded.jpg)
+
+Six printed parts, no supports. Sizes, print settings, screws and assembly order: [case/README.md](case/README.md).
+
+## What it does
+
+- **Wake word on the Pi.** Only "Hey Jarvis" detection runs locally (openWakeWord). Nothing leaves
+  the house until it hears that.
+- **Then a live voice session in the cloud** (Gemini Live). Mic audio up, spoken Danish answers down.
+  You can interrupt it. The session closes after a few seconds of silence.
+- **Uses all six mics.** It finds the direction of the voice, points a beam that way and lights the
+  LED ring towards you. Echo cancelling runs against the HAT's own playback loopback.
+- **Music.** The Pi is also a Spotify speaker (go-librespot) with HDMI out to a receiver. Jarvis
+  finds playlists, albums, artists and songs, starts them, skips, pauses and sets the volume.
+  Works with more than one Spotify account in the house.
+- **Guesses who is talking** from the pitch of the voice, and picks that person's playlists.
+- **Timers and alarms**, kept on the Pi so they survive a restart.
+- **Weather** from Open-Meteo, **Google search** for current things.
+- **TickTick** for the shopping list and to-dos, through TickTick's own MCP server.
+- **Memory.** A plain local file of short notes it writes itself when it learns something lasting.
+
+## Hardware
+
+- Raspberry Pi 4 on a network cable, 15 W USB-C supply
+- [ReSpeaker 6-Mic Circular Array kit](https://wiki.seeedstudio.com/ReSpeaker_6-Mic_Circular_Array_kit_for_Raspberry_Pi/) (HAT + mic board with 12 LEDs)
+- A 2 inch, 4 ohm speaker on the HAT's speaker output
+- The printed case, about 270 g of black PLA and a little clear
+
+## What is in here
+
+| Folder | What |
+|---|---|
+| [`pi/`](pi/) | Everything that runs on the Pi. `assistant.py` is the main program |
+| [`pi/player/`](pi/player/) | The Spotify player setup and the three systemd services |
+| [`case/`](case/) | The case as a FreeCAD script, the print files (`case/out/print/*.stl`), a STEP file and the renders |
+| [`led-preview.html`](led-preview.html) | The LED animations in a browser, made from the same code that drives the ring |
+
+## Running it yourself
+
+1. Raspberry Pi OS Lite 64-bit. The mic driver does not build on new kernels as Seeed ships it,
+   so I made a fork that works on 6.18: [vLX42/seeed-voicecard, branch v6.18](https://github.com/vLX42/seeed-voicecard/tree/v6.18).
+2. Copy `pi/` to `~/jarvis` on the Pi and make a venv there with `numpy`, `soxr`, `livekit`,
+   `pyopen-wakeword`, `google-genai` and `spidev`.
+3. Put your Gemini API key in `~/jarvis/.env` as `GEMINI_API_KEY=...`. That costs money per
+   conversation. For me it was about 2.70 DKK for a day with 22 requests.
+4. Start it: `~/jarvis/venv/bin/python ~/jarvis/assistant.py --voice Charon --web-search`
+
+The built-in instructions are in Danish. Pass `--prompt-file` to use your own.
+
+Things about your own home go in small JSON files next to the code, not in the code. All are optional:
+
+| File | For |
+|---|---|
+| `~/jarvis/spotify.json` | names for the Spotify accounts, for "play Anna's playlist" |
+| `~/jarvis/voices.json` | which name has the low voice and which the high one |
+| `~/jarvis/ticktick.json` | which TickTick list is the shopping list |
+
+The format of each is at the top of `spotify.py`, `voice.py` and `ticktick.py`.
+
+## Not verified
+
+- The case is not printed. Fit, sound, how well the mics hear through the lid, and heat are all untested.
+  The speaker's sizes were read off photos with a ruler in them, good to about a millimetre.
+  Print `fit_test.stl` first, it takes ten minutes.
+- It is built for my living room: one Pi, Danish, a Pioneer receiver. Expect to change things.

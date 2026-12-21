@@ -1,0 +1,119 @@
+"""Pictures of the case with Blender, no window:
+    /Applications/Blender.app/Contents/MacOS/Blender -b -P render.py -- <view> <out.png> [samples]
+views: front, back, section, exploded, under, top
+"""
+import math
+import os
+import sys
+
+import bpy
+from mathutils import Vector
+
+args = sys.argv[sys.argv.index("--") + 1:]
+VIEW, OUTFILE = args[0], args[1]
+SAMPLES = int(args[2]) if len(args) > 2 else 48
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(HERE, "out", "section" if VIEW == "section" else "assembly")
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+
+
+def material(name, color, rough=0.5, metal=0.0, emit=None, strength=0.0, alpha=1.0):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    b = m.node_tree.nodes["Principled BSDF"]
+    b.inputs["Base Color"].default_value = (*color, 1)
+    b.inputs["Roughness"].default_value = rough
+    b.inputs["Metallic"].default_value = metal
+    if emit:
+        b.inputs["Emission Color"].default_value = (*emit, 1)
+        b.inputs["Emission Strength"].default_value = strength
+    if alpha < 1:
+        b.inputs["Alpha"].default_value = alpha
+    return m
+
+
+BLACK = material("black pla", (0.02, 0.02, 0.023), 0.55)
+ORANGE = os.environ.get("JARVIS_GLOW") == "orange"            # the ring as it looks when idle
+LIT = (1.0, 0.16, 0.0) if ORANGE else (0.15, 0.55, 1.0)
+GLOW = material("clear pla lit", (0.35, 0.07, 0.0) if ORANGE else (0.75, 0.9, 1.0), 0.35, emit=LIT, strength=1.6 if ORANGE else 2.5)   # a dark base: the lamps wash a light one out
+MATS = {
+    "light_ring": GLOW,
+    "x_pi": material("pi", (0.02, 0.22, 0.08), 0.5), "x_hat": material("hat", (0.03, 0.26, 0.12), 0.5),
+    "x_array": material("array", (0.02, 0.3, 0.14), 0.5), "x_leds": material("led", (1, 1, 1), 0.3, emit=LIT if ORANGE else (0.2, 0.6, 1.0), strength=30),
+    "x_standoffs": material("nylon", (0.85, 0.85, 0.8), 0.6), "x_speaker": material("speaker frame", (0.06, 0.06, 0.065), 0.35, 0.6),
+    "x_basket": material("steel", (0.55, 0.56, 0.58), 0.3, 0.9),
+    "x_cone": material("cone", (0.03, 0.03, 0.03), 0.25),
+    "port_12mm": material("port", (0.05, 0.05, 0.06), 0.4),
+}
+LIFT = {}
+if VIEW == "exploded":
+    LIFT = {"feet": 0, "port_12mm": 12, "x_speaker": 26, "x_basket": 26, "x_cone": 26, "body_lower": 62, "body_upper": 122, "x_pi": 160, "x_hat": 160,
+            "x_standoffs": 160, "x_array": 160, "x_leds": 160, "lid": 200, "light_ring": 222}
+PLUG = material("plug", (0.75, 0.75, 0.78), 0.5)
+for n in ("x_plug_usbc", "x_plug_hdmi", "x_plug_net"):
+    MATS[n] = PLUG
+SKIP = set() if VIEW in ("back", "section") else set(MATS) & {"x_plug_usbc", "x_plug_hdmi", "x_plug_net"}
+
+for f in sorted(os.listdir(SRC)):
+    name = f[:-4]
+    if not f.endswith(".stl") or name in SKIP:
+        continue
+    bpy.ops.wm.stl_import(filepath=os.path.join(SRC, f))
+    o = bpy.context.selected_objects[0]
+    o.name = name
+    o.data.materials.append(MATS.get(name, BLACK))
+    o.location.z += LIFT.get(name, 0)
+    bpy.context.view_layer.objects.active = o
+    try:
+        bpy.ops.object.shade_auto_smooth(angle=math.radians(35))
+    except Exception:
+        pass
+
+# table, light, camera
+bpy.ops.mesh.primitive_plane_add(size=6000, location=(0, 0, 0 if VIEW != "under" else -400))
+bpy.context.object.data.materials.append(material("table", (0.78, 0.76, 0.72), 0.6))
+world = bpy.data.worlds.new("w")
+world.use_nodes = True
+world.node_tree.nodes["Background"].inputs[0].default_value = (0.9, 0.9, 0.92, 1)
+world.node_tree.nodes["Background"].inputs[1].default_value = 0.35
+scene.world = world
+
+
+def lamp(loc, energy, size):
+    d = bpy.data.lights.new("l", "AREA")
+    d.energy, d.size = energy, size
+    o = bpy.data.objects.new("l", d)
+    o.location = loc
+    o.rotation_euler = (Vector((0, 0, 60)) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
+    scene.collection.objects.link(o)
+
+
+CAM = {  # position, look at, lens
+    "front": ((-330, 330, 230), (0, 0, 52), 70), "back": ((300, -360, 170), (0, 0, 58), 70),
+    "section": ((150, -430, 190), (0, 0, 56), 70), "exploded": ((-720, 720, 540), (0, 0, 150), 62),
+    "under": ((-260, 300, -210), (0, 0, 40), 70), "top": ((-1, 1, 620), (0, 0, 100), 85),
+}[VIEW]
+if VIEW == "under":
+    lamp((-300, 200, -300), 3e6, 400)
+    lamp((300, 300, -100), 1.5e6, 400)
+else:
+    lamp((-420, 150, 420), 3.2e6, 500)
+    lamp((450, -350, 260), 1.6e6, 500)
+    lamp((100, 520, 120), 1.2e6, 400)
+cd = bpy.data.cameras.new("c")
+cd.lens, cd.clip_start, cd.clip_end = CAM[2], 10, 20000
+cam = bpy.data.objects.new("c", cd)
+cam.location = CAM[0]
+cam.rotation_euler = (Vector(CAM[1]) - Vector(CAM[0])).to_track_quat("-Z", "Y").to_euler()
+scene.collection.objects.link(cam)
+scene.camera = cam
+scene.render.engine = "CYCLES"
+scene.cycles.samples = SAMPLES
+scene.cycles.use_denoising = True
+scene.render.resolution_x, scene.render.resolution_y = 1400, 1050
+scene.render.filepath = OUTFILE
+scene.view_settings.view_transform = "AgX"
+scene.view_settings.look = "AgX - Medium High Contrast"
+bpy.ops.render.render(write_still=True)

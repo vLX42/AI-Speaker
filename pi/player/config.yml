@@ -1,0 +1,30 @@
+# Spotify player on the Jarvis Pi (go-librespot), same settings as the old Stuen Deluxe.
+device_name: Jarvis
+device_type: speaker
+log_level: info
+
+audio_backend: alsa
+# HDMI through the firmware audio driver (not KMS: its audio gave gaps on the Pioneer)
+audio_device: "plughw:CARD=b1,DEV=0"
+bitrate: 320
+# full-level stereo into the receiver, the receiver does the volume
+normalisation_disabled: true
+external_volume: true
+
+zeroconf_enabled: true
+zeroconf_backend: avahi
+credentials:
+  type: zeroconf
+  zeroconf:
+    persist_credentials: true
+
+# API for Jarvis and the volume bridge, and the web UI at /ui/
+server:
+  enabled: true
+  address: 0.0.0.0
+  port: 3678
+  web_ui: true
+
+metadata:
+  enabled: true
+  max_tracks: 500
