@@ -44,13 +44,13 @@ MATS = {
     "x_array": material("array", (0.02, 0.3, 0.14), 0.5), "x_leds": material("led", (1, 1, 1), 0.3, emit=LIT if ORANGE else (0.2, 0.6, 1.0), strength=30),
     "x_standoffs": material("nylon", (0.85, 0.85, 0.8), 0.6), "x_speaker": material("speaker frame", (0.06, 0.06, 0.065), 0.35, 0.6),
     "x_basket": material("steel", (0.55, 0.56, 0.58), 0.3, 0.9),
+    "x_array_screws": material("screw", (0.6, 0.6, 0.62), 0.3, 0.9),
     "x_cone": material("cone", (0.03, 0.03, 0.03), 0.25),
-    "port_12mm": material("port", (0.05, 0.05, 0.06), 0.4),
 }
 LIFT = {}
 if VIEW == "exploded":
-    LIFT = {"feet": 0, "port_12mm": 12, "x_speaker": 26, "x_basket": 26, "x_cone": 26, "body_lower": 62, "body_upper": 122, "x_pi": 160, "x_hat": 160,
-            "x_standoffs": 160, "x_array": 160, "x_leds": 160, "lid": 200, "light_ring": 222}
+    LIFT = {"feet": 0, "x_speaker": 26, "x_basket": 26, "x_cone": 26, "body_lower": 62, "body_upper": 122, "x_pi": 160, "x_hat": 160,
+            "x_standoffs": 160, "x_array_screws": 176, "x_array": 184, "x_leds": 184, "lid": 204, "light_ring": 226, "button": 246}
 PLUG = material("plug", (0.75, 0.75, 0.78), 0.5)
 for n in ("x_plug_usbc", "x_plug_hdmi", "x_plug_net"):
     MATS[n] = PLUG

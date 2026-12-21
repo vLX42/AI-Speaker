@@ -3,7 +3,10 @@
 A home-made smart speaker that speaks Danish. Raspberry Pi 4, a ReSpeaker 6-mic array on top, a small
 speaker firing down, all in a 3D printed case.
 
-![Jarvis with the ring glowing orange](case/renders/hero.jpg)
+![Jarvis on a shelf, the ring going from idle to listening, thinking and speaking](case/renders/room.webp)
+
+A render, not a photo: the case is not printed yet. Nothing moves but the light, and the colours come from the
+same LED code that runs on the speaker ([pi/leds.py](pi/leds.py)): idle, listening, thinking, speaking, idle.
 
 **Where it stands:** the software runs on the Pi every day. The case is designed and the print files
 are here, but nothing is printed yet. Every picture on this page is a render of the model, not a photo.
@@ -11,12 +14,13 @@ are here, but nothing is printed yet. Every picture on this page is a render of 
 ## How it is going to look
 
 150 mm wide, 117 mm tall, black PLA with a clear ring over the 12 LEDs. The ring glows orange when
-nobody is talking to it, and shows where it hears you from when you do.
+nobody is talking to it, and shows where it hears you from when you do. The button with the microphone on
+top is press to talk, for when you do not feel like saying its name.
 
 | From above | Back | Below |
 |---|---|---|
 | ![From above](case/renders/top.jpg) | ![Back](case/renders/back.jpg) | ![From below](case/renders/under.jpg) |
-| Six small holes in the lid, one over each mic | Network, one HDMI and USB-C come out here | The speaker, screwed on from the outside, and the bass port |
+| Six small holes in the lid, one over each mic. The round thing with the microphone is the button | Network, one HDMI and USB-C come out here | The speaker, screwed on from the outside, and the bass port |
 
 ### Inside
 
@@ -24,8 +28,8 @@ nobody is talking to it, and shows where it hears you from when you do.
 
 Two rooms. The speaker sits at the bottom and fires down at a cone that spreads the sound out
 between the four feet. Its back side is a closed 0.59 litre room with a tuned port (bass reflex).
-The Pi, the HAT and the mic board sit in their own room above, with only a thin speaker wire going
-between the two.
+The Pi and the HAT sit in their own room above, with only a thin speaker wire going between the two.
+The mic board hangs right under the lid, so each mic is a few millimetres from its hole.
 
 ![All the parts](case/renders/exploded.jpg)
 

@@ -39,13 +39,16 @@ P = dict(
     spk_magnet_d=28.5,
     spk_rot=45.0,          # the frame's shorter side faces the port
     # --- stack of Pi + HAT + mic array (from Seeed's photo and drawings, about +-1 mm) ---
-    stack_h=26.6,          # underside of the Pi's board to the top face of the mic array's board
+    stack_h=26.6,          # underside of the Pi's board to where the mic board's top face is in Seeed's own stack
+    head=6.0,              # from there up to the underside of the lid. These two set the height of the body.
+                           # The mic board itself no longer stands on the HAT: it hangs from the lid, joined by the flex cable only
     # --- acoustics ---
     gap=23.0,              # air under the body: the speaker hangs in it and the sound comes out of it
     baffle=5.0,
     chamber_h=44.0,        # inside height of the speaker room
-    port_len=37.0,         # length of the port inserts
-    port_od=18.0,
+    port_d=14.0,           # bore of the port. A best guess: the speaker is a small satellite that gives up below about 150 Hz,
+    port_len=37.0,         # so the room is tuned a little under that, and the bore is as wide as the length allows (less wind noise)
+    port_od=18.0,          # the tube is part of the lower body
     port_r=42.0, port_ang=45.0,
     # --- body ---
     wall=4.0, floor=4.0,
@@ -54,11 +57,12 @@ P = dict(
     r1=40.0, r3=14.0,      # radius of the lower curve and of the top edge
     # --- electronics room ---
     post_h=5.0,            # posts under the Pi
-    led_gap=6.0,           # mic array's top face to the underside of the lid
+    led_gap=4.0,           # mic board's top face to the underside of the lid: the length of the four posts it screws onto
     lid_t=3.2,
     lid_skirt=5.0,         # how far the lid's rim comes down the side
     lap=2.5,               # overlap of lid and body
-    mic_gap=1.5,           # between a mic and the tube above it: room for a ring of soft foam
+    mic_gap=1.0,           # between a mic and the tube above it: a pad of soft foam with a hole, squeezed to this
+    btn_h=2.0,             # height of the push button on the mic board (not measured: such buttons are 1.6 to 2.5)
     diff_t=1.6,            # the clear ring
 )
 
@@ -70,6 +74,10 @@ MIC_R, MIC_H = 46.29, 1.10                  # port radius; mics sit in the six c
 MIC_ANG = [30 + 60 * k for k in range(6)]   # in the body frame
 LED_R = 41.275
 LED_ANG = [30 * k for k in range(12)]
+# on the mic board's top face, read off Seeed's top view (scaled by the four holes, 58 x 49 mm)
+BTN_X = -14.0                               # the push button: on the centre line, on the far side from the cable slot
+FFC_X0, FFC_X1, FFC_Y = 17.6, 24.6, 11.1    # the flex cable's socket; the slot the cable goes down through is at x = 33 to 35
+ARR_POST_R = 2.6                            # posts under the lid that the mic board screws onto, at its four holes
 ARR_FLAT, ARR_CORNER, ARR_T = 44.0, 49.33, 1.6
 HAT_UNDER = 11.0                            # Pi board top to HAT underside
 USBC_X, HDMI0_X, ETH_Y = 11.2, 26.0, 45.75  # along the Pi's edges, from its corner
@@ -86,8 +94,8 @@ Z_J = Z_B1 + P["chamber_h"]           # joint between the two body halves
 Z_F1 = Z_J + P["floor"]               # floor of the electronics room
 Z_PI = Z_F1 + P["post_h"]             # underside of the Pi's board
 Z_PT = Z_PI + PCB                     # top of the Pi's board
-Z_ARR = Z_PI + P["stack_h"]           # top face of the mic array
-Z_LU = Z_ARR + P["led_gap"]           # underside of the lid
+Z_LU = Z_PI + P["stack_h"] + P["head"]    # underside of the lid
+Z_ARR = Z_LU - P["led_gap"]           # top face of the mic board, hanging from the lid
 Z_TOP = Z_LU + P["lid_t"]
 Z_WS = Z_LU - P["lid_skirt"]          # seam between body and lid
 ZC = Z_B0 + P["r_max"] - P["r1"] + 2 * P["r1"] * SQ - P["r_flat"]     # height of the widest point
@@ -240,7 +248,7 @@ def make_cup():
         x, y = pol(JOINT_R, a)
         col = fuse(cyl(4.5, Z_B1, Z_J, x, y), rot(box(JOINT_R, JOINT_R + 12, -4.5, 4.5, Z_B1, Z_J), a))
         add.append(col.common(inside))
-    s = fuse(s, *add)
+    s = fuse(s, *add, port_tube())
     holes = [cyl(P["spk_cutout"] / 2, Z_B0 - 1, Z_B1 + 1)]  # the basket and magnet go up through this
     for x, y in SPK_HOLES:
         holes.append(cyl(1.3, Z_B0 - 1, Z_B1 + 5.5, x, y))  # speaker screws, M3 into the plastic; closed at the top, so airtight
@@ -248,7 +256,9 @@ def make_cup():
         x, y = pol(FOOT_R, a)
         holes.append(cyl(1.3, Z_B0 - 1, Z_B1 + 4.5, x, y))  # foot screws, from below
     x, y = pol(P["port_r"], P["port_ang"])
-    holes += [cyl(P["port_od"] / 2 + 0.15, Z_B0 - 1, Z_B1 + 1, x, y), cone(11.25, P["port_od"] / 2 + 0.15, Z_B0 - 0.01, Z_B0 + 2.1, x, y)]
+    r, top = P["port_d"] / 2, Z_B0 + P["port_len"]
+    holes += [cyl(r, Z_B0 - 1, top + 1, x, y), cone(r + PORT_FLARE, r, Z_B0 - 0.01, Z_B0 + 5.0, x, y),     # bore, flared at the mouth
+              cone(r, r + 0.9, top - 1.5, top + 0.01, x, y)]                                                # and eased at the inner end
     for a in JOINT_ANG:
         x, y = pol(JOINT_R, a)
         holes.append(cyl(1.3, Z_J - 12, Z_J + 1, x, y))
@@ -301,19 +311,14 @@ def make_spider():
     return cut(fuse(*parts), *holes)
 
 
-# ---------------------------------------------------------------- port inserts
-def make_port(d):
-    """Tube pushed into the baffle from below. d: inside diameter, 0 for a plug (closed box)."""
-    od, L = P["port_od"], P["port_len"]
-    pts = [pv(0, 0), pv(11.0, 0), pv(od / 2 + 0.2, 2.0), pv(od / 2 - 0.05, 7.0)]   # cone seat, then a slight wedge
-    if d == 0:
-        pts += [pv(od / 2 - 0.05, 9.0), pv(0, 9.0)]
-        return Part.Face(Part.makePolygon(pts + [pts[0]])).revolve(V(0, 0, 0), V(0, 0, 1), 360)
-    pts += [pv(od / 2 - 0.05, L), pv(0, L)]
-    tube = Part.Face(Part.makePolygon(pts + [pts[0]])).revolve(V(0, 0, 0), V(0, 0, 1), 360)
-    flare = min(3.0, 10.4 - d / 2)
-    bore = fuse(cyl(d / 2, -1, L + 1), cone(d / 2 + flare, d / 2, 0, 5.0), cone(d / 2, d / 2 + 0.9, L - 1.5, L))
-    return tube.cut(bore)
+# ---------------------------------------------------------------- port
+PORT_FLARE = 3.0
+
+
+def port_tube():
+    """The port's tube before it is bored: it stands on the baffle, inside the speaker room."""
+    x, y = pol(P["port_r"], P["port_ang"])
+    return cyl(P["port_od"] / 2, Z_B0, Z_B0 + P["port_len"], x, y)
 
 
 # ---------------------------------------------------------------- upper body: the electronics room
@@ -390,13 +395,17 @@ def make_lid():
     add, holes = [], []
     for a in MIC_ANG:
         x, y = pol(MIC_R, a)
-        add.append(cone(2.4, 3.2, Z_BOSS, Z_LU + 0.5, x, y))                           # tube down to the mic
+        add.append(cone(3.0, 3.4, Z_BOSS, Z_LU + 0.5, x, y))                           # tube down to the mic, with a flat end for the foam pad
+    for x, y in PI_HOLES:
+        add.append(cyl(ARR_POST_R, Z_ARR, Z_LU + 0.5, x, y))                           # the mic board screws onto these from below
     s = fuse(s, *add)
     zg = Z_TOP - P["diff_t"]
     groove = wedge_ring(0.0)
     window = ring(W_IN, W_OUT, Z_LU - 1, Z_TOP + 1)
     for a in SPOKES:
         window = window.cut(rot(box(30, 50, -1.2, 1.2, Z_LU - 2, zg), a))
+    for x, y in PI_HOLES:                                                              # the posts stand partly under the light ring
+        window = window.cut(cyl(ARR_POST_R, Z_LU - 2, zg, x, y))
     keep = [cyl(BITE, Z_LU - 2, Z_TOP + 2, *pol(MIC_R, a)) for a in MIC_ANG]
     holes += [cut(groove, *keep), cut(window, *keep)]
     for a in MIC_ANG:
@@ -405,7 +414,51 @@ def make_lid():
     for a in LID_POST_ANG:
         x, y = pol(LID_POST_R, a)
         holes += [cyl(1.75, Z_LU - 1, Z_TOP + 1, x, y), cone(1.75, 3.4, Z_TOP - 1.7, Z_TOP + 0.01, x, y)]
+    for x, y in PI_HOLES:
+        holes.append(cyl(1.05, Z_ARR - 1, zg - 0.6, x, y))                             # 2.1 mm: an M2.5 screw cuts its own thread
+    # room over the flex cable's socket and the bend of the cable on its way to the slot
+    holes.append(box(FFC_X0 - 3, 38, -14, 14, Z_LU - 1, Z_LU + 1.4).common(cyl(35.5, Z_LU - 2, Z_TOP)))
+    # the button cap's hole, right over the push button, with a groove for the cap's rib (it stops 1 mm under the top face)
+    holes += [cyl(CAP_HOLE_R, Z_LU - 1, Z_TOP + 1, BTN_X, 0), cap_rib(0.25, Z_LU - 1, Z_TOP - 1.0)]
     return cut(s, *holes, seam(Z_WS))
+
+
+# ---------------------------------------------------------------- button cap
+CAP_R, CAP_HOLE_R, CAP_FOOT_R = 7.5, 7.75, 8.5     # a 15 mm cap; its foot is wider than the hole, so it cannot come out
+CAP_PROUD = 0.8                    # how far the cap stands above the lid when it rests on the push button
+RIB_W, RIB_H = 2.4, 0.8            # a rib on the cap's side runs in a groove in the hole: the symbol stays the right way up
+LOGO_TURN = -135.0                 # the symbol's top points away from someone standing at the front (the side without cables)
+
+
+def cap_rib(grow, z0, z1, chamfer=False):
+    x0, x1, w = -CAP_R - RIB_H - grow, -CAP_R + 0.4, RIB_W / 2 + grow
+    pts = [V(x1, -w, z0), V(x0, -w, z0), V(x0, -w, z1 - (RIB_H if chamfer else 0)), V(-CAP_R if chamfer else x0, -w, z1), V(x1, -w, z1)]
+    rib = Part.Face(Part.makePolygon(pts + [pts[0]])).extrude(V(0, 2 * w, 0))
+    rib.translate(V(BTN_X, 0, 0))
+    return rib
+
+
+def mic_symbol(z0, z1):
+    """A microphone, 7.5 mm tall, lines 0.8 mm or wider: capsule, cradle, stem and base."""
+    cap = fuse(box(-1.2, 1.2, 0.95, 2.55, z0, z1), cyl(1.2, z0, z1, 0, 2.55), cyl(1.2, z0, z1, 0, 0.95))
+    cradle = ring(2.0, 2.8, z0, z1).cut(box(-4, 4, 0, 4, z0 - 1, z1 + 1))
+    cradle.translate(V(0, 1.15, 0))
+    sym = fuse(cap, cradle, box(-0.45, 0.45, -2.95, -1.55, z0, z1), box(-1.7, 1.7, -3.75, -2.95, z0, z1))
+    sym = rot(sym, LOGO_TURN)
+    sym.translate(V(BTN_X, 0, 0))
+    return sym
+
+
+def make_button():
+    """The press-to-talk button: a loose 15 mm cap in the lid, standing on the mic board's push button. Its foot is
+    wider than the hole, so it goes in from below before the mic board and cannot come out. Nothing bends."""
+    zt = Z_TOP + CAP_PROUD
+    zb = Z_ARR + P["btn_h"]                                              # it stands on the push button
+    body = Part.Face(Part.makePolygon([pv(0, zb), pv(CAP_FOOT_R, zb), pv(CAP_FOOT_R, zb + 0.4), pv(CAP_R, zb + 0.4 + CAP_FOOT_R - CAP_R),
+                                       pv(CAP_R, zt - 0.5), pv(CAP_R - 0.5, zt), pv(0, zt), pv(0, zb)]))
+    body = body.revolve(V(0, 0, 0), V(0, 0, 1), 360)
+    body.translate(V(BTN_X, 0, 0))
+    return cut(fuse(body, cap_rib(0.0, zb, Z_TOP - 2.2, chamfer=True)), mic_symbol(zt - 0.5, zt + 1))
 
 
 def wedge_ring(shrink):
@@ -430,13 +483,11 @@ def spk_outline(grow, z0, z1):
 
 def make_coupon():
     """A ten minute test print. Lay the speaker in it face up: the magnet goes down through the hole, the
-    frame drops into the shallow pocket and the four holes line up, or they do not. The port pushes into
-    the socket from the other side."""
-    s = cyl(44, 0, 3.0).cut(cyl(P["spk_cutout"] / 2, -1, 4))
-    x, y = pol(P["port_r"], P["port_ang"])
-    s = fuse(s, cyl(P["port_od"] / 2 + 3, 0, 3.0, x, y))
+    frame drops into the shallow pocket and the four holes line up, or they do not. The solder tabs have
+    to pass the hole too."""
+    s = cyl(40, 0, 3.0).cut(cyl(P["spk_cutout"] / 2, -1, 4))
     holes = [cyl(1.6, -1, 4, hx, hy) for hx, hy in SPK_HOLES] + [spk_outline(0.3, 2.2, 4)]
-    return cut(s, *holes, cyl(P["port_od"] / 2 + 0.15, -1, 4, x, y), cone(11.25, P["port_od"] / 2 + 0.15, -0.01, 2.1, x, y))
+    return cut(s, *holes)
 
 
 # ---------------------------------------------------------------- stand-ins for the bought parts
@@ -467,16 +518,18 @@ def dummies():
     arr = q + [(-x, y) for x, y in reversed(q)] + [(-x, -y) for x, y in q] + [(x, -y) for x, y in reversed(q)]
     verts = [(y, -x) for x, y in arr]                                          # the board's frame to the body's
     board = Part.Face(Part.makePolygon([V(x, y, Z_ARR - ARR_T) for x, y in verts + [verts[0]]])).extrude(V(0, 0, ARR_T))
-    bits = [board]
-    for a in MIC_ANG:
-        bits.append(rot(box(MIC_R - 1.18, MIC_R + 2.58, -1.48, 1.48, Z_ARR, Z_ARR + MIC_H), a))
-    d["array"] = fuse(*bits)
-    d["leds"] = fuse(*[rot(box(LED_R - 1, LED_R + 1, -1, 1, Z_ARR, Z_ARR + 0.9), a) for a in LED_ANG])
-    st = []
     for x, y in PI_HOLES:
-        st += [cyl(2.5, Z_PT, Z_PT + HAT_UNDER, x, y), cyl(2.5, Z_PT + HAT_UNDER + 1.6, Z_ARR - ARR_T, x, y),
-               cyl(2.4, Z_PI - 1.9, Z_PI, x, y), cyl(2.4, Z_ARR, Z_ARR + 1.9, x, y)]
+        board = board.cut(cyl(1.4, Z_ARR - ARR_T - 1, Z_ARR + 1, x, y))
+    board = board.cut(box(32.9, 34.9, -12.1, 12.1, Z_ARR - ARR_T - 1, Z_ARR + 1))     # the slot for the flex cable
+    d["array"] = fuse(board, mic_cans(), array_button(), array_socket())
+    d["leds"] = fuse(*[rot(box(LED_R - 1, LED_R + 1, -1, 1, Z_ARR, Z_ARR + 0.9), a) for a in LED_ANG])
+    st, sc = [], []
+    for x, y in PI_HOLES:
+        st += [cyl(2.5, Z_PT, Z_PT + HAT_UNDER, x, y), cyl(2.4, Z_PI - 1.9, Z_PI, x, y),
+               cyl(2.4, Z_PT + HAT_UNDER + 1.6, Z_PT + HAT_UNDER + 3.5, x, y)]         # screw heads on top of the HAT
+        sc += [cyl(2.3, Z_ARR - ARR_T - 1.8, Z_ARR - ARR_T, x, y), cyl(1.0, Z_ARR - ARR_T, Z_ARR + 4.3, x, y)]   # M2.5 x 6 up into the lid
     d["standoffs"] = fuse(*st)
+    d["array_screws"] = fuse(*sc)
     # speaker, screwed on under the baffle: its rim and rubber surround hang below, basket and magnet go up inside
     frame = spk_outline(0.0, Z_SF, Z_B0).cut(cyl(20.5, Z_SF - 1, Z_B0 + 1))
     for hx, hy in SPK_HOLES:
@@ -492,6 +545,18 @@ def dummies():
     d["plug_hdmi"] = pi_box(HDMI0_X - 7.5, HDMI0_X + 7.5, -34, -1.5, 1.55 - 5.0, 1.55 + 5.0)
     d["plug_net"] = fuse(pi_box(88, 88 + 9, ETH_Y - 6, ETH_Y + 6, 1.5, 11.5), pi_box(97, 125, ETH_Y - 7.5, ETH_Y + 7.5, -1.0, 13.5))
     return d
+
+
+def mic_cans():
+    return fuse(*[rot(box(MIC_R - 1.18, MIC_R + 2.58, -1.48, 1.48, Z_ARR, Z_ARR + MIC_H), a) for a in MIC_ANG])
+
+
+def array_button():
+    return box(BTN_X - 1.8, BTN_X + 1.8, -2.35, 2.35, Z_ARR, Z_ARR + P["btn_h"])
+
+
+def array_socket():
+    return box(FFC_X0, FFC_X1, -FFC_Y, FFC_Y, Z_ARR, Z_ARR + 2.0)
 
 
 # ---------------------------------------------------------------- build, check, write
@@ -513,13 +578,9 @@ def main():
     out = os.environ.get("JARVIS_OUT", os.path.join(os.getcwd(), "out"))
     for sub in ("print", "assembly"):
         os.makedirs(os.path.join(out, sub), exist_ok=True)
-    ports = {"port_14mm": 14.0, "port_12mm": 12.0, "port_10mm": 10.0, "port_plug": 0.0}
     parts = {"body_lower": make_cup(), "feet": make_spider(), "body_upper": make_upper(), "lid": make_lid(),
-             "light_ring": make_diffuser()}
+             "light_ring": make_diffuser(), "button": make_button()}
     px, py = pol(P["port_r"], P["port_ang"])
-    fitted = make_port(12.0)
-    fitted.translate(V(px, py, Z_B0))
-    parts["port_12mm"] = fitted
     report = {"parts": {}, "levels": dict(speaker_lowest=Z_SF - P["spk_front"], baffle_under=Z_B0, speaker_floor=Z_B1, joint=Z_J, pi_board_under=Z_PI,
                                           mic_array_top=Z_ARR, lid_under=Z_LU, top=Z_TOP, lid_seam=Z_WS)}
     for name, s in parts.items():
@@ -529,9 +590,8 @@ def main():
         mesh(s, os.path.join(out, "assembly", name + ".stl"))
     lay = {"body_lower": moved(parts["body_lower"], -Z_B0), "feet": parts["feet"], "body_upper": moved(parts["body_upper"], -Z_J),
            "lid": moved(parts["lid"], Z_TOP, flip=True), "light_ring": moved(parts["light_ring"], -(Z_TOP - P["diff_t"])),
+           "button": moved(moved(parts["button"], 0).translated(V(-BTN_X, 0, 0)), Z_TOP + CAP_PROUD, flip=True),
            "fit_test": make_coupon()}
-    for name, d in ports.items():
-        lay[name] = make_port(d)
     for name, s in lay.items():
         mesh(s, os.path.join(out, "print", name + ".stl"))
     dm = dummies()
@@ -558,15 +618,22 @@ def main():
     report["clearance_mm"] = {
         "pi to upper body": gap(dm["pi"], parts["body_upper"].cut(cyl(200, Z_J, Z_PI + 0.01))),
         "mic array to upper body": gap(dm["array"], parts["body_upper"]),
-        "mic array to lid (the mic tubes)": gap(dm["array"], parts["lid"]),
+        "mics to the tubes above them (the foam pads)": gap(mic_cans(), parts["lid"]),
+        "button cap to the lid, all round": gap(parts["button"], parts["lid"]),
+        "button cap: how far it can lift before its foot meets the lid": round(Z_LU - (Z_ARR + P["btn_h"] + 0.4 + CAP_FOOT_R - CAP_HOLE_R), 2),
+        "button cap's foot to the mic board under it": gap(parts["button"], dm["array"].cut(cyl(6, Z_ARR - 5, Z_ARR + 5, BTN_X, 0))),
+        "flex cable socket (2 mm tall assumed) to lid": gap(array_socket(), parts["lid"]),
+        "hat's tallest part to the mic board": round(Z_ARR - ARR_T - (Z_PT + HAT_UNDER + 9.0), 2),
+        "mic board screws to the light ring's groove": round(Z_TOP - P["diff_t"] - (Z_ARR + 4.3), 2),
         "hat to upper body": gap(dm["hat"], parts["body_upper"]),
         "usb-c plug to upper body": gap(dm["plug_usbc"], parts["body_upper"]),
         "hdmi plug to upper body": gap(dm["plug_hdmi"], parts["body_upper"]),
         "network plug to upper body": gap(dm["plug_net"], parts["body_upper"]),
         "speaker magnet to the floor above": round(Z_J - (Z_B0 + P["spk_rear"]), 2),
         "speaker basket to the hole in the baffle, bosses, walls": gap(dm["basket"], parts["body_lower"]),
-        "speaker basket to port tube": gap(dm["basket"], parts["port_12mm"]),
-        "speaker frame to the port's rim": gap(dm["speaker"], parts["port_12mm"]),
+        "speaker basket to port tube": gap(dm["basket"], port_tube()),
+        "speaker frame to the port's mouth": gap(dm["speaker"], cyl(P["port_d"] / 2 + PORT_FLARE, Z_SF, Z_B0, px, py)),
+        "port tube to the room's wall": gap(port_tube().cut(cyl(200, Z_B0 - 1, Z_B1 + 1)), slab(OUT, Z_B1, Z_J).cut(slab(INNER, Z_B1 - 1, Z_J + 1))),
         "speaker frame to the feet": gap(dm["speaker"], parts["feet"]),
         "sealing rim around the baffle hole, narrowest": round(P["spk_frame_a"] / 2 - P["spk_cutout"] / 2, 2),
         "speaker screw hole to the edge of the baffle hole": round(math.hypot(*SPK_HOLES[0]) - 1.3 - P["spk_cutout"] / 2, 2),
@@ -578,15 +645,11 @@ def main():
     air = slab(INNER, Z_B1, Z_J).cut(parts["body_lower"]).Volume
     inside = dm["basket"].common(cyl(200, Z_B1, Z_J))
     air -= inside.Volume + cone(21.5, 15.5, Z_B1, Z_B0 + P["spk_rear"] - 13).Volume * 0.35     # metal, and a guess for cone and coil
-    tube = math.pi * (P["port_od"] / 2) ** 2 * (Z_B0 + P["port_len"] - Z_B1)
-    tune = {}
-    for name, d in ports.items():
-        if d:
-            vb = (air - tube + math.pi * (d / 2) ** 2 * (Z_B0 + P["port_len"] - Z_B1)) * 1e-9
-            s_, leff = math.pi * (d / 2000) ** 2, P["port_len"] / 1000 + 0.73 * d / 1000
-            tune[name] = round(343 / (2 * math.pi) * math.sqrt(s_ / (vb * leff)))
-    report["speaker_room_litres"] = round((air - tube) / 1e6, 3)
-    report["port_tuning_hz"] = tune
+    d = P["port_d"]
+    bore = math.pi * (d / 2) ** 2 * (Z_B0 + P["port_len"] - Z_B1)                 # the port's own air, inside the room
+    s_, leff = math.pi * (d / 2000) ** 2, P["port_len"] / 1000 + 0.73 * d / 1000
+    report["speaker_room_litres"] = round((air - bore) / 1e6, 3)
+    report["port"] = dict(bore_mm=d, length_mm=P["port_len"], tuned_to_hz=round(343 / (2 * math.pi) * math.sqrt(s_ / (air * 1e-9 * leff))))
     sd = math.pi * 20.0 ** 2                                   # cone plus half the surround: about 40 mm across
     rf = P["spk_frame_a"] / 2
     report["exit_area_vs_cone_area"] = {
