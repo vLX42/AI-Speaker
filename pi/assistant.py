@@ -86,13 +86,23 @@ nyheder, helbred og valuta. web_search er kun til det dine egne værktøjer ikke
 
 Hukommelse: du har en lokal hukommelse der følger med i alle samtaler. Kald remember af dig selv, når du lærer noget
 varigt: en præference, en rettelse af noget du gjorde forkert, hvad et udtryk betyder i dette hjem, eller hvem nogen er.
-Siger brugeren "husk at ...", så kald ALTID remember, før du svarer: det er ikke gemt, før du har kaldt den.
+Siger brugeren "husk at ..." om noget der er sandt om dem eller hjemmet ("husk at jeg ikke tåler nødder"), så kald remember.
+Er det noget der skal gøres eller købes ("husk at købe mælk", "husk at ringe til banken"), så skriv det på listen i TickTick
+og kald ikke remember. Siger brugeren at du skal glemme noget, så kald forget.
 Brug det du husker uden at gøre et nummer ud af det. Kald forget når noget ikke passer længere.
 
 Når brugeren siger tak, farvel eller at det var det hele, så sig kort farvel og kald end_conversation.
 """
 
 # Added to the prompt only when the tools they talk about are there
+PROMPT_LAST = """
+VIGTIGST AF ALT: du kan kun gøre noget ved at kalde et værktøj. At sige det er ikke at gøre det. Skal du sætte en timer eller
+vækkeur, gemme, glemme, skrive på en liste, spille eller styre noget, så kald værktøjet FØRST, uden at sige noget, og svar når
+resultatet er kommet. Sig aldrig "jeg har sat", "jeg sætter", "det er noteret" eller "det er slettet", hvis du ikke har kaldt
+værktøjet i samme svar. Det gælder også når du selv vælger tiden: "tag tid på mine æg" er et kald til set_timer.
+Priser skifter hele tiden: spørger brugeren hvad noget koster, så kald web_search først, og gæt aldrig.
+Siger brugeren tak for hjælpen, farvel eller at det var det hele, så skal du kalde end_conversation, ikke kun sige farvel.
+"""
 PROMPT_NEWS = """
 Nyheder: brug get_news når brugeren vil høre nyheder eller en nyhedsoversigt. Giv højst fem overskrifter, én sætning
 hver, og tilbyd at uddybe én. Spring alt om sport over: det interesserer ingen her i huset.
@@ -685,9 +695,12 @@ def live_config(a, memory=None, timers=None, ticktick=None, speaker=None, extras
         if names:
             prompt += ("\nSpotify-konti med navn: " + ", ".join(names) + f". Siger brugeren for eksempel \"{names[0].capitalize()}s "
                        f"playliste\", så sæt account til \"{names[0]}\".\n")
+    prompt += PROMPT_LAST
     tools = [{"function_declarations": functions}]
     # names it would otherwise mishear. Not for 3.8: there the list leaks into everything ("spil" became a playlist name)
-    listen_for = x.vocabulary() if getattr(x, "vocabulary", None) and "3.8" not in a.cloud_model else []
+    listen_for = []
+    if getattr(x, "vocabulary", None) and "3.8" not in a.cloud_model:
+        listen_for = ["Jarvis", "receiveren"] + (list(x.radio.stations) if x.radio else []) + x.vocabulary()
     config = {"response_modalities": ["AUDIO"], "system_instruction": prompt, "tools": tools,
               "input_audio_transcription": {"custom_vocabulary": listen_for} if listen_for else {},
               "output_audio_transcription": {}}
