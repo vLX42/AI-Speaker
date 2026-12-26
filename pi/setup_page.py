@@ -3,6 +3,9 @@
 It writes ~/jarvis/.env and restarts Jarvis when no conversation is running. Saved keys are never sent back to the
 browser, only whether they are there and whether the service accepts them. The first visit chooses a password; forgot
 it? Delete ~/jarvis/setup_password.json and choose a new one. It is plain http, so keep it on the home network.
+
+/record is for everybody in the house and asks for no password: it records people saying "Jarvis" (takes.py), for training
+the wake word. It can start and stop a recording on the Pi, but not play, fetch or delete one.
 """
 import base64
 import hashlib
@@ -22,6 +25,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import takes
 
 HOME = os.path.expanduser(os.environ.get("JARVIS_HOME", "~/jarvis"))
 ENV, PASSWORD, LOG = (os.path.join(HOME, n) for n in (".env", "setup_password.json", "assistant.log"))
@@ -171,6 +176,40 @@ class Jarvis:
         return "Listening" if r.stdout.strip() == "active" else "Not running"
 
 
+# ---- recording for the wake word
+
+def people():
+    try:
+        saved = json.load(open(os.path.join(HOME, "voices.json"), encoding="utf-8"))
+        names = [saved[k] for k in ("low", "high") if isinstance(saved.get(k), str) and saved[k]]
+    except (OSError, ValueError):
+        names = []
+    return names or ["Me", "Someone else"]
+
+
+def record_page():
+    e = html.escape
+    names = "".join(f'<button type="button" class="who" data-who="{e(n)}">{e(n[:1].upper() + n[1:])}</button>' for n in people())
+    return ('<div id="ready"><h2>Teach him your voice</h2><p>Press your name. Walk around the living room and say "Jarvis" or "Hej Jarvis", '
+            'with a few seconds between. Press Stop when you are done. Two or three minutes is plenty.</p>'
+            f'<div class="names">{names}</div><h2>Teach him what to ignore</h2><p>The TV, music or talk, without his name in it.</p>'
+            '<div class="names"><button type="button" class="who" data-who="other">TV and talk</button></div>'
+            '<p id="told" aria-live="polite"></p></div>'
+            '<div id="running" hidden><p id="whose"></p><p id="clock"></p><button type="button" id="stop">Stop</button>'
+            '<p>His own microphones are recording. You can put the phone away.</p></div>')
+
+
+def take_state():
+    try:
+        now = json.load(open(takes.STATE))
+    except (OSError, ValueError):
+        return {"state": "ready"}
+    age = time.time() - now["at"]
+    if now["state"] == "recording" and age > 3:                # the assistant was restarted in the middle of it
+        now["state"] = "failed"
+    return {**now, "age": age}
+
+
 # ---- who may come in
 
 class Door:
@@ -261,7 +300,7 @@ def settings_form(message="", error=False, typed=None):
                      + "".join(field(n, n, True, "", env, typed) for n in others) + "</section>")
     note = f'<p class="note{" error" if error else ""}" role="{"alert" if error else "status"}">{e(message)}</p>' if message else ""
     return (f'{note}<form method="post" action="/save">{"".join(parts)}<div class="save"><button>Save and restart Jarvis</button>'
-            f'<p>Empty fields keep what is saved.</p></div></form>')
+            f'<p>Empty fields keep what is saved.</p></div><p class="other"><a href="/record">Record your voices</a></p></form>')
 
 
 def password_form(message=""):
@@ -273,7 +312,7 @@ def password_form(message=""):
     return (f'<form method="post" action="{path}" class="door"><h2>{title}</h2><p>{what}</p>{note}<div class="field">'
             f'<label for="password">Password</label><input id="password" name="password" type="password" required autofocus '
             f'autocomplete="{"new-password" if first else "current-password"}"{" minlength=8" if first else ""}></div>'
-            f'<button>{button}</button></form>')
+            f'<button>{button}</button><p class="other"><a href="/record">Record your voices instead</a></p></form>')
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -309,8 +348,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def page(self, content, status=200, headers=(), inside=False):
-        self.send(status, PAGE.replace("{{lights}}", lights()).replace("{{inside}}", "yes" if inside else "no")
+    def page(self, content, status=200, headers=(), inside=None):
+        self.send(status, PAGE.replace("{{lights}}", lights()).replace("{{inside}}", inside or "no")
                   .replace("{{content}}", content), headers=headers)
 
     def go_home(self, headers=()):
@@ -321,7 +360,11 @@ class Handler(BaseHTTPRequestHandler):
         if not self.own_address():
             return self.send(403, "Open this page with the Pi's own address.")
         if path == "/":
-            return self.page(settings_form(), inside=True) if self.signed_in() else self.page(password_form())
+            return self.page(settings_form(), inside="yes") if self.signed_in() else self.page(password_form())
+        if path == "/record":
+            return self.page(record_page(), inside="record")
+        if path == "/record/state":
+            return self.send(200, json.dumps({**take_state(), "talking": jarvis.talking()}), "application/json")
         if not self.signed_in():
             return self.send(403, "Sign in first.")
         if path == "/jarvis":
@@ -342,6 +385,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(403, "Send this from the settings page itself.")
         form = urllib.parse.parse_qs(self.rfile.read(size).decode("utf-8", "replace"), keep_blank_values=True)
         one = lambda n: form.get(n, [""])[0]
+        if self.path == "/record":
+            if one("who") not in (*people(), "other") and not one("stop"):
+                return self.send(400, "{}", "application/json")
+            takes.write(takes.ASK, {"stop": True} if one("stop") else {"who": one("who"), "at": time.time()})
+            return self.send(200, "{}", "application/json")
         if self.path in ("/choose", "/login"):
             if self.path == "/choose":
                 if len(one("password")) < 8:
@@ -377,16 +425,16 @@ class Handler(BaseHTTPRequestHandler):
             elif value and value != env.get(name):
                 if wrong := problem(name, value):
                     label = KNOWN[name][1] if name in KNOWN else name
-                    return self.page(settings_form(f"Nothing saved. {label} {wrong}.", True, typed), 400, inside=True)
+                    return self.page(settings_form(f"Nothing saved. {label} {wrong}.", True, typed), 400, inside="yes")
                 changes[name] = value
             elif not value and not secret and name in form and env.get(name):
                 changes[name] = None                           # a visible field that was emptied
         changes = {k: v for k, v in changes.items() if v is not None or k in env}
         if not changes:
-            return self.page(settings_form("Nothing changed, so nothing was saved."), inside=True)
+            return self.page(settings_form("Nothing changed, so nothing was saved."), inside="yes")
         write_env(changes)
         jarvis.restart()
-        self.page(settings_form("Saved. Jarvis is restarting to use it."), inside=True)
+        self.page(settings_form("Saved. Jarvis is restarting to use it."), inside="yes")
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ seeed-voicecard/
 
 # test recordings from the living room
 recordings/
+training/
 
 # rebuilt by case/jarvis_case.py; only the print files, the STEP file and the report are kept
 case/out/assembly/

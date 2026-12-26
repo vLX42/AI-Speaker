@@ -43,6 +43,7 @@ import spotify as spotify_tools
 import weather as weather_tools
 from nemlig import Nemlig
 from taste import Taste
+from takes import Takes
 from timers import DECLARATIONS as TIMER_TOOLS
 from timers import Timers, chime
 from ticktick import TickTick
@@ -351,6 +352,7 @@ class Assistant:
         self.srp = SrpPhat(rate=RATE, without=a.without_mics)
         self.ring = ring
         self.player = Player(a.output, a.volume)
+        self.takes = Takes(ring)                           # recordings for training the wake word, asked for from a web page
         self.connect = connect                             # None: no cloud session, wake word only
         self.history = np.zeros((int(3.2 * RATE), 6), np.float32)
         self.preroll = collections.deque(maxlen=int(1.5 * RATE / CHUNK))
@@ -384,6 +386,9 @@ class Assistant:
                         self.loop.call_soon_threadsafe(self._offer, pcm)
                     continue
                 self.preroll.append(pcm)
+                if self.takes.block(pcm, mics):
+                    self.quiet_until, peak = self.seconds + 2.0, 0
+                    continue
                 score, word, need = self.wake.score(pcm, self.front.over_music)
                 if score > peak:
                     peak, heard_as, needs = score, word, need
@@ -847,9 +852,9 @@ def parse_args(argv=None):
     p.add_argument("--without-mics", type=int, nargs="+", default=[], choices=range(1, 7), metavar="N",
                    help="mics that are broken: left out of the direction and the beam")
     p.add_argument("--gain-db", type=float, default=12.0, help="software gain on the uplink and wake word feed")
-    p.add_argument("--min-level", type=float, default=-40.0,
-                   help="quietest wake word that counts, in dBFS on --mic. The 45 real calls in my log were -36 or louder, "
-                        "talk further away in the house -43 to -58")
+    p.add_argument("--min-level", type=float, default=-45.0,
+                   help="quietest wake word that counts, in dBFS on --mic. Calls from all over the living room were -44 or "
+                        "louder, most talk further away in the house -46 to -58")
     p.add_argument("--cooldown", type=float, default=2.0, help="seconds to ignore after a wake word")
     p.add_argument("--no-beam", action="store_true", help="keep one mic during a session instead of the six-mic beam")
     p.add_argument("--no-echo-cancel", action="store_true")

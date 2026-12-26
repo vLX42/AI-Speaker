@@ -54,7 +54,7 @@ assembly order: [case/README.md](case/README.md).
 
 ## What it does
 
-- **Wake word on the Pi.** Only the listening for "Hey Jarvis", or just "Jarvis", runs locally (openWakeWord). Nothing
+- **Wake word on the Pi.** Only the listening for "Hey Jarvis" (or "Hej Jarvis") runs locally (openWakeWord). Nothing
   leaves the house until it hears that.
 - **Then a live voice session in the cloud** (Gemini Live, the `gemini-live-1` model). Mic audio up, spoken Danish answers down.
   You can interrupt it. The session closes after a few seconds of silence.
@@ -65,7 +65,7 @@ assembly order: [case/README.md](case/README.md).
 - **Hears you over the music.** It gets a copy of what goes out over HDMI and subtracts that from what the mics hear.
   With the music louder than the voice it hears about 32 of 48 test calls (computer voices). Without it that was 11 of 24, and 1 of 9 over very loud music.
   When the sound was mostly music, two wake word models have to agree, so a song does not wake it so easily.
-- **Only listens to the room it is in.** A wake word much quieter than a real call (`--min-level`, -40 dBFS) is talk from further away and
+- **Only listens to the room it is in.** A wake word much quieter than a real call (`--min-level`, -45 dBFS) is talk from further away and
   is ignored. That would have stopped 9 of the 20 false wakes in my log and none of the 45 real calls.
 - **Music.** The Pi is also a Spotify speaker (go-librespot) with HDMI out to a receiver. Jarvis
   finds playlists, albums, artists and songs, starts them, skips, pauses and sets the volume.
@@ -137,8 +137,9 @@ Optional extras:
 
 - **Just "Jarvis" as the wake word.** The built-in model wants the "Hey". Put `jarvis_v1.tflite` and `jarvis_v2.tflite` from
   the [community collection](https://github.com/fwartner/home-assistant-wakewords-collection/tree/main/en/jarvis) in
-  `~/jarvis/wake/` (their licence is unclear, so they are not in here). The service file already asks for them and goes on
-  without them if they are missing. Said in Danish by 12 computer voices, plain "Jarvis" went from 60 to 77 % heard, with no
+  `~/jarvis/wake/` (their licence is unclear, so they are not in here). The service file goes on without them if they are
+  missing. There they only back up "Hey Jarvis", because the TV set off plain "Jarvis" now and then. To answer to that too, put `jarvis_v1`
+  at 0.98 and `jarvis_v2` at 0.5. Said in Danish by 12 computer voices, plain "Jarvis" went from 60 to 77 % heard, with no
   false wakes in 35 minutes of Danish radio.
 - **Music on the HAT's own speaker** instead of HDMI: build `~/jarvis/player/eq/jarvis_eq.c` (the command is at the top of it),
   copy `eq/asoundrc` to `~/.asoundrc`, set `audio_device: "speaker"` and `external_volume: false` in `player/config.yml`, and
@@ -147,6 +148,12 @@ Optional extras:
 - **Settings page:** put `pi/player/jarvis-setup.service` in `~/.config/systemd/user/`, run
   `systemctl --user enable --now jarvis-setup` and open `http://<pi>:8080`. You choose a password the first time. It sets
   everything in `.env`, has test buttons for Spotify, Jellyfin and the voice, and never shows a saved key again.
+  `/record` on the same address needs no password. Press your name, walk around saying "Hey Jarvis" about 40 times with a short pause after
+  each, press Stop. The Pi's own mics record it to `~/jarvis/training`. Do a quarter of an hour of "TV and talk" as well.
+- **Teaching it your voices.** `venv/bin/python train_wake.py --save` trains a small check on those recordings (4 minutes on the Pi) that decides
+  together with the general wake word model. It first tests itself on calls it has not seen and prints how many it hears. Here, two people
+  saying "Hej Jarvis" went from 13 of 26 and 26 of 36 calls to 21 of 26 and 33 of 36, with no false wakes in 17 minutes of TV and talk. The
+  recordings and the result (`wake/house.npz`) stay on the Pi. Delete that file to go back.
 - **Hearing you over HDMI music:** build `~/jarvis/player/tap/jarvis_tap.c` (the command is at the top of it), add
   `tap/asoundrc` to `~/.asoundrc` and set `audio_device: "music"` in `player/config.yml`. It does not help against the TV's sound.
 - **A bouncing logo on the TV:** the Pi's HDMI picture is a login text that never moves, which is bad for an OLED.

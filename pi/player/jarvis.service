@@ -9,7 +9,9 @@ Environment=PYTHONUNBUFFERED=1
 ExecStartPre=-/usr/bin/amixer -q -c seeed8micvoicec sset Speaker 31
 # Voice: Charon is one of the API's male voices (others: Puck, Fenrir, Orus). Without --language the API falls back to American English
 # The two jarvis_*.tflite files are for plain "Jarvis" without the "Hey" (see the README); missing ones are skipped
-ExecStart=%h/jarvis/venv/bin/python %h/jarvis/assistant.py --model hey_jarvis %h/jarvis/wake/jarvis_v1.tflite:0.98 %h/jarvis/wake/jarvis_v2.tflite:0.5 --voice Charon --language da-DK --web-search
+# Only "Hej Jarvis" wakes him. At 1 the plain "Jarvis" models never do, they only back up the first one.
+# To answer to just "Jarvis" too, which the TV sets off now and then: jarvis_v1 at 0.98 and jarvis_v2 at 0.5
+ExecStart=%h/jarvis/venv/bin/python %h/jarvis/assistant.py --model hey_jarvis %h/jarvis/wake/jarvis_v1.tflite:1 %h/jarvis/wake/jarvis_v2.tflite:1 --voice Charon --language da-DK --web-search
 StandardOutput=append:/home/pi/jarvis/assistant.log
 StandardError=append:/home/pi/jarvis/assistant.log
 Restart=always

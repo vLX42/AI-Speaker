@@ -168,9 +168,13 @@ class WakeWord:
     With several models, one that is past its threshold but not SURE needs a hint of the word from another one within
     the last second. Singing scored 0.40 and 0.42 on hey_jarvis, and so do real calls with music on. In 14 minutes of
     radio the other two gave that hint 0.5 % of the time. With over_music, when the sound was mostly music, every model
-    needs one, however sure it is: a song scored 0.99 on jarvis_v1."""
+    needs one, however sure it is: a song scored 0.99 on jarvis_v1.
+
+    With a check trained on the voices of this house (train_wake.py makes it), that and the first model decide together
+    instead: what one is unsure of, the other can settle."""
 
     SURE, HINT = 0.5, 0.02
+    CHECK = "~/jarvis/wake/house.npz"
 
     def __init__(self, models=("hey_jarvis",), threshold=0.5):
         self.models = []                                   # name, threshold, detector
@@ -188,6 +192,13 @@ class WakeWord:
         if not self.models:
             raise SystemExit("no wake word model")
         self.features = OpenWakeWordFeatures.from_builtin()
+        self.check = self.heard = None
+        path = os.path.expanduser(self.CHECK)
+        if os.path.exists(path):
+            with np.load(path) as f:
+                self.check = {k: f[k] for k in ("weights", "bias", "sure")}
+            self.heard = np.zeros((self.check["weights"].size // 96, 96), np.float32)   # the last 1.3 s, as the models see it
+            log("the wake word is checked against the voices of this house")
         self.recent = collections.deque(maxlen=round(RATE / CHUNK))   # the last second of scores
         self.score(bytes(CHUNK * 2))          # the feature model starts with 8 s of silence to chew through
 
@@ -196,10 +207,15 @@ class WakeWord:
         or furthest past it."""
         best = {name: 0.0 for name, _, _ in self.models}
         for emb in self.features.process_streaming(pcm):
+            if self.check:
+                self.heard = np.concatenate([self.heard[1:], np.asarray(emb, np.float32).reshape(1, 96)])
             for name, _, oww in self.models:
                 for prob in oww.process_streaming(emb):
                     best[name] = max(best[name], float(prob))
         self.recent.append(best)
+        if self.check:
+            best["house"] = float(self.heard.ravel() @ self.check["weights"] + self.check["bias"])
+            return self.checked(over_music)
         out = []
         for name, need, _ in self.models:
             score = best[name]
@@ -212,3 +228,17 @@ class WakeWord:
         if top[0] > top[2]:
             self.recent.clear()                            # or the same word would count again
         return top
+
+    def checked(self, over_music):
+        """The same answer as score(), when there is a trained check: how sure the first model is and what the check says,
+        added up. The two may peak a moment apart, so both get 0.3 s. Comes out as 0 to 1, with 0.5 as the limit."""
+        name = self.models[0][0]
+        last = list(self.recent)[-4:]
+        p = min(max(max(r[name] for r in last), 1e-4), 1 - 1e-4)
+        total = np.log(p / (1 - p)) + max(r["house"] for r in last) - self.check["sure"]
+        score, need = float(1 / (1 + np.exp(-total))), 0.5
+        if over_music and max(r[n] for r in self.recent for n in r if n not in (name, "house")) < self.HINT:
+            need = 1.0                                     # it was not trained on singing
+        if score > need:
+            self.recent.clear()
+        return score, name + "+house", need

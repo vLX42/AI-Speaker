@@ -47,6 +47,18 @@ button:hover { background: #000; }
 .door { padding-top: 3rem; max-width: 24rem; }
 .door button { margin-top: 1.25rem; }
 .door .note { margin: 1rem 0 0; }
+.other { margin-top: 1.5rem; }
+#ready > p { color: var(--soft); }
+.names { display: flex; flex-wrap: wrap; gap: .75rem; margin: 1.25rem 0 3rem; }
+.who { flex: 1 1 9rem; font-size: 1.25rem; padding: 1.1rem 1.5rem; }
+#ready #told { min-height: 1.5em; color: var(--go); font-weight: 600; }
+#ready #told[data-state=bad] { color: var(--stop); }
+#running { text-align: center; }
+#running p { color: var(--soft); }
+#running #whose { color: var(--ink); font-size: 1.375rem; font-weight: 600; }
+#running #clock { color: var(--ink); font-size: 6rem; font-weight: 600; letter-spacing: -.03em; line-height: 1.2; font-variant-numeric: tabular-nums; }
+#stop { width: 100%; font-size: 1.5rem; padding: 1.4rem; margin: 1rem 0 1.5rem; background: var(--stop); }
+#stop:hover { background: #7f1d15; }
 @media (max-width: 56rem) {
   main { grid-template-columns: minmax(0, 34rem); justify-content: center; gap: 2.25rem; padding-top: 2rem; }
   .speaker { position: static; display: flex; align-items: center; gap: 1.25rem; text-align: left; }
@@ -94,6 +106,35 @@ if (document.querySelector("main").dataset.inside === "yes") {
     setTimeout(look, 3000);
   };
   look();
+}
+if (document.querySelector("main").dataset.inside === "record") {
+  const $ = id => document.getElementById(id), time = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  let asked = 0, was = null;                               // when a name was pressed, and the state before this one
+  const tell = (words, bad) => { $("told").textContent = words; $("told").dataset.state = bad ? "bad" : "ok"; };
+  const look = async () => {
+    let now;
+    try { const r = await fetch("/record/state"); if (!r.ok) throw 0; now = await r.json(); } catch { return tell("No contact with the speaker", true); }
+    const on = now.state === "recording", waiting = asked && Date.now() - asked < 30000;
+    $("ready").hidden = on; $("running").hidden = !on;
+    if (on) {
+      asked = 0;
+      $("whose").textContent = now.who === "other" ? "TV and talk" : now.who[0].toUpperCase() + now.who.slice(1);
+      $("clock").textContent = time(now.length + now.age); tell("");
+    } else if (was === "recording" || asked && now.age < (Date.now() - asked) / 1000) {
+      asked = 0;
+      if (now.state === "saved") tell(`Saved, ${time(now.length)}`);
+      else tell(now.state === "full" ? "The speaker's memory card is almost full" : "It stopped by itself. Try again", true);
+    } else if (waiting) tell(now.talking ? "He is talking, it starts right after" : "Starting");
+    else if (asked) { asked = 0; tell("Jarvis does not answer. Try again in a moment", true); }
+    was = now.state;
+  };
+  const send = async what => {
+    try { await fetch("/record", {method: "POST", body: new URLSearchParams(what)}); } catch { tell("No contact with the speaker", true); }
+    look();
+  };
+  for (const b of document.querySelectorAll(".who")) b.addEventListener("click", () => { asked = Date.now(); send({who: b.dataset.who}); });
+  $("stop").addEventListener("click", () => send({stop: 1}));
+  look(); setInterval(look, 500);
 }
 </script>
 </html>
