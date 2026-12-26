@@ -99,7 +99,7 @@ def aurora(t):
 
 def ember(t):
     """A glowing orange ring that slowly turns, with one redder light wandering round it at its own pace."""
-    red = t / 26.0 * NUM_LEDS                              # once round in 26 s
+    red = t / 21.0 * NUM_LEDS                              # once round in 21 s
     px = []
     for i in range(NUM_LEDS):
         a = 2 * math.pi * (i / NUM_LEDS - t / 16.0)        # the glow itself goes round in 16 s

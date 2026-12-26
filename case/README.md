@@ -213,7 +213,8 @@ The push button's height is a guess (2 mm). Taller than about 2.8 mm and the lid
 the time: `btn_h` up, or file a little off the cap's foot. Lower than 2 mm and the cap just sits a
 bit deeper.
 
-The software for it is not written yet. The board's button is said to be on GPIO26.
+A press does the same as "Hey Jarvis": he listens. The button is on GPIO26, low while it is held down, and `assistant.py` watches it with
+`gpiomon` (part of `gpiod`).
 
 ## The port
 
@@ -247,7 +248,8 @@ Went wrong, and changed:
 Not yet:
 
 - The taller upper body, the silicone and the O-rings round its screws. Not printed or tried. The flex cable has to reach 4 mm further too.
-- The feel of the button, and whether its cap rattles when the speaker plays.
+- A real press on the button. The software is tested with a spare pin standing in for it. Also how it feels, and whether its cap
+  rattles when the speaker plays.
 - If the lock ring turns too hard or too loosely, change `LK_T` by 0.2. The ten O-rings push back with roughly 100 N in all
   (calculated), which its six hooks have to hold.
 

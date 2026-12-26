@@ -14,7 +14,7 @@ Without a key the wake word, direction and LEDs still work.
     ~/jarvis/venv/bin/python ~/jarvis/assistant.py --wav test.wav   # replay a recording, wake word only
 Keep it running after logout:
     setsid nohup ~/jarvis/venv/bin/python ~/jarvis/assistant.py >> ~/jarvis/assistant.log 2>&1 &
-Start a session without saying the wake word:  kill -USR1 $(cat /tmp/leds.pid)
+Start a session without saying the wake word:  press the button on the mic board, or kill -USR1 $(cat /tmp/leds.pid)
 Stop it:                                       kill $(cat /tmp/leds.pid)
 """
 import argparse
@@ -54,6 +54,7 @@ from memory import DECLARATIONS as MEMORY_TOOLS
 from memory import Memory
 
 CLOUD_MODEL = "gemini-live-1"
+BUTTON_GPIO = 26        # the push button on the mic board, low while it is held down
 OUTPUT_RATE = 24000     # what the Live API sends back: 16-bit mono PCM
 # The voice model hangs "this is not medical advice, see a professional" on the end of answers about doses, whatever the
 # prompt says. The people here asked not to hear it, so that last line is cut from the audio before it is played.
@@ -357,7 +358,8 @@ class Assistant:
         self.history = np.zeros((int(3.2 * RATE), 6), np.float32)
         self.preroll = collections.deque(maxlen=int(1.5 * RATE / CHUNK))
         self.in_session = False
-        self.force_wake = False
+        self.force_wake = False                            # the button was pressed: listen without the wake word
+        self.button = None
         self.seconds = 0.0
         self.quiet_until = 0.0
         self.loop = None
@@ -401,8 +403,15 @@ class Assistant:
                         if self.seconds - hushed > 2:
                             log(f"t={self.seconds:7.2f}s  too quiet to be for me: {word} {score:.2f}  level {level:.0f} dBFS")
                         woken, peak, hushed = False, 0, self.seconds
-                if woken:
+                if woken and self.force_wake:              # nobody has said anything yet: no direction, no voice, nothing to send
                     self.force_wake = False
+                    self.quiet_until = self.seconds + self.a.cooldown
+                    self.preroll.clear()
+                    if self.voices:
+                        self.listener, self.speaker = self.voices.listener(), None
+                    log(f"t={self.seconds:7.2f}s  WAKE button")
+                    self.on_wake(None)
+                elif woken:
                     self.quiet_until = self.seconds + self.a.cooldown
                     azimuth, confidence = self.srp.estimate(x[-window:], background=x[:-window])
                     led = self.ring.nearest_led(azimuth) if self.ring else "-"
@@ -430,6 +439,17 @@ class Assistant:
                         log(f"t={self.seconds:7.2f}s  near miss: {heard_as} {peak:.2f} (needs {needs:.2f})  "
                             f"uplink level {loud:.0f} dBFS{voice}")
                     peak = 0
+
+    def button_loop(self):
+        """The push button on the mic board pulls GPIO26 low. A press does the same as "Hey Jarvis"."""
+        try:
+            self.button = subprocess.Popen(["gpiomon", "-c", "gpiochip0", "-e", "falling", "-p", "30ms", str(BUTTON_GPIO)],
+                                           stdout=subprocess.PIPE, text=True)
+        except OSError as e:
+            return log(f"no button: {type(e).__name__}: {e}")
+        for _ in self.button.stdout:                       # one line for each press
+            if not self.in_session:
+                self.force_wake = True
 
     def on_wake(self, azimuth):
         self.ringing = False                               # "Hey Jarvis" also silences a ringing timer
@@ -713,9 +733,12 @@ class Assistant:
             self.loop.call_soon_threadsafe(stop.set)
 
         threading.Thread(target=audio, daemon=True).start()
+        threading.Thread(target=self.button_loop, daemon=True).start()
         ringer = asyncio.create_task(self.ring_when_due())
         await stop.wait()
         ringer.cancel()
+        if self.button:
+            self.button.terminate()
         if self.task and not self.task.done():
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
