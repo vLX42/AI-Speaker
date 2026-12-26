@@ -7,7 +7,7 @@ nemlig.com. This module adds what a voice assistant needs on top:
 - a local copy of the past orders (~/jarvis/nemlig_orders.json), so "milk" can be turned into a product,
 - offers, a clearly cheaper alternative, and the price compared with last time.
 
-Set up once with nemlig_login.sh. Without a saved login the tools are not offered at all.
+Install the helper once with nemlig_login.sh and log in on the settings page. Without a saved login the tools are not offered at all.
 """
 import collections
 import datetime
@@ -72,7 +72,7 @@ def plain(text):
     """The helper's own errors name commands to type. Said aloud, only what is wrong and what to do is of use."""
     text = str(text or "nemlig.com did not answer")
     if re.search(r"(?i)handle-mcp login|afviser login", text):
-        return "not logged in to nemlig.com (any more): nemlig_login.sh has to be run again on the speaker"
+        return "not logged in to nemlig.com (any more): log in again on the speaker's settings page"
     return text[:300]
 
 

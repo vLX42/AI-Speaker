@@ -1,11 +1,12 @@
-"""One-time TickTick login for Jarvis. Run it on the Pi with a tunnel from your own computer:
+"""Log Jarvis in to TickTick with its official login (OAuth). The settings page does this with a button.
+
+Without the settings page, run it on the Pi with a tunnel from your own computer:
 
     ssh -t -L 8765:127.0.0.1:8765 pi@<the Pi> '~/jarvis/venv/bin/python ~/jarvis/ticktick_login.py'
 
-It registers Jarvis as an app with TickTick, prints a link, and waits. Open the link in the
-browser on your own computer, log in and approve. The browser is then sent to
-http://127.0.0.1:8765, which the tunnel carries to this script, and the token is saved in
-~/jarvis/ticktick_token.json, readable only by this user. The token is never printed.
+It registers Jarvis as an app with TickTick and gives a link. When you have logged in and approved, TickTick sends the
+browser back to us with a code, which is traded for a token. That is saved in ~/jarvis/ticktick_token.json, readable
+only by this user, and never printed.
 """
 import base64
 import hashlib
@@ -22,7 +23,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from ticktick import TickTick
 
 PORT = 8765
-REDIRECT = f"http://127.0.0.1:{PORT}/callback"
+
+
+class Refused(Exception):
+    """TickTick said no. The text is TickTick's own."""
 
 
 def get(url):
@@ -38,11 +42,11 @@ def post(url, body, form=False):
         with urllib.request.urlopen(req, timeout=20) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
-        sys.exit(f"{url} answered HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:300]}")
+        raise Refused(f"HTTP {e.code}: {e.read().decode('utf-8', 'replace')[:300]}")
 
 
-def main():
-    tt = TickTick()
+def begin(tt, redirect):
+    """(link to open, state, what finish() needs). The browser comes back to redirect with that state."""
     url = tt.cfg["url"]
     base = url.rstrip("/")
     resource = get(base + "/.well-known/oauth-protected-resource")
@@ -53,22 +57,41 @@ def main():
     scope = " ".join(resource.get("scopes_supported") or [])
 
     saved = tt.login() or {}
-    client = {k: saved[k] for k in ("client_id", "client_secret") if saved.get(k)} if saved.get("redirect") == REDIRECT else {}
+    client = {k: saved[k] for k in ("client_id", "client_secret") if saved.get(k)} if saved.get("redirect") == redirect else {}
     if not client:
         reg = post(server["registration_endpoint"], {
-            "client_name": "Jarvis speaker", "redirect_uris": [REDIRECT], "grant_types": ["authorization_code"],
+            "client_name": "Jarvis speaker", "redirect_uris": [redirect], "grant_types": ["authorization_code"],
             "response_types": ["code"], "token_endpoint_auth_method": "none", "scope": scope})
         client = {k: reg[k] for k in ("client_id", "client_secret") if reg.get(k)}
-        print("Registered Jarvis as an app with TickTick.")
 
-    verifier = secrets.token_urlsafe(48)
+    verifier, state, target = secrets.token_urlsafe(48), secrets.token_urlsafe(24), resource.get("resource", url)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-    state = secrets.token_urlsafe(16)
     link = server["authorization_endpoint"] + "?" + urllib.parse.urlencode({
-        "response_type": "code", "client_id": client["client_id"], "redirect_uri": REDIRECT, "scope": scope,
-        "state": state, "code_challenge": challenge, "code_challenge_method": "S256", "resource": resource.get("resource", url)})
-    print("\nOpen this link in the browser on your own computer, log in to TickTick and approve:\n\n" + link + "\n\nWaiting ...", flush=True)
+        "response_type": "code", "client_id": client["client_id"], "redirect_uri": redirect, "scope": scope,
+        "state": state, "code_challenge": challenge, "code_challenge_method": "S256", "resource": target})
+    return link, state, {"client": client, "redirect": redirect, "verifier": verifier, "resource": target,
+                         "token_endpoint": server["token_endpoint"]}
 
+
+def finish(tt, login, code):
+    """Trade the code for a token and save it. Returns how many seconds it lasts, or None when TickTick does not say."""
+    token = post(login["token_endpoint"], {
+        "grant_type": "authorization_code", "code": code, "redirect_uri": login["redirect"],
+        "code_verifier": login["verifier"], "resource": login["resource"], **login["client"]}, form=True)
+    if not token.get("access_token"):
+        raise Refused("no token in the answer")
+    keep = {**login["client"], "redirect": login["redirect"], "token_endpoint": login["token_endpoint"], "saved": time.time(),
+            **{k: token[k] for k in ("access_token", "refresh_token", "expires_in", "scope") if k in token}}
+    fd = os.open(tt.token_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(keep, f)
+    return token.get("expires_in")
+
+
+def main():
+    tt = TickTick()
+    link, state, login = begin(tt, f"http://127.0.0.1:{PORT}/callback")
+    print("\nOpen this link in the browser on your own computer, log in to TickTick and approve:\n\n" + link + "\n\nWaiting ...", flush=True)
     got = {}
 
     class Callback(BaseHTTPRequestHandler):
@@ -81,10 +104,8 @@ def main():
                 self.send_response(400); self.end_headers(); self.wfile.write(b"Not the answer this login is waiting for.")
                 return
             got.update(q)
-            ok = "code" in q
-            self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.end_headers()
-            self.wfile.write(("<h2>Jarvis is connected to TickTick.</h2>You can close this tab." if ok else
-                              "<h2>TickTick did not approve the login.</h2>" + q.get("error", "")).encode())
+            self.send_response(200); self.send_header("Content-Type", "text/plain; charset=utf-8"); self.end_headers()
+            self.wfile.write(b"Done. The rest is in the terminal, you can close this tab.")
 
     httpd = HTTPServer(("127.0.0.1", PORT), Callback)
     httpd.timeout = 1
@@ -94,25 +115,15 @@ def main():
     httpd.server_close()
     if "code" not in got:
         sys.exit("No approval arrived: " + (got.get("error_description") or got.get("error") or "gave up after 10 minutes"))
-
-    form = {"grant_type": "authorization_code", "code": got["code"], "redirect_uri": REDIRECT,
-            "client_id": client["client_id"], "code_verifier": verifier, "resource": resource.get("resource", url)}
-    if client.get("client_secret"):
-        form["client_secret"] = client["client_secret"]
-    token = post(server["token_endpoint"], form, form=True)
-    if not token.get("access_token"):
-        sys.exit("TickTick gave no token: " + ", ".join(token.keys()))
-    keep = {**client, "redirect": REDIRECT, "token_endpoint": server["token_endpoint"], "saved": time.time(),
-            **{k: token[k] for k in ("access_token", "refresh_token", "expires_in", "scope") if k in token}}
-    fd = os.open(tt.token_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(keep, f)
-    life = f"valid for {token['expires_in'] / 86400:.0f} days" if token.get("expires_in") else "no end date given"
-    print(f"\nLogged in. Token saved ({life}; renewable: {'yes' if token.get('refresh_token') else 'no'}).")
+    lasts = finish(tt, login, got["code"])
+    print(f"\nLogged in. Token saved ({f'valid for {lasts / 86400:.0f} days' if lasts else 'no end date given'}).")
     n = tt.refresh_tools(force=True)
     print(f"TickTick offers {n} tools: " + ", ".join(t["name"] for t in tt.offered()))
     print("Jarvis picks them up at its next conversation.")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Refused as no:
+        sys.exit(f"TickTick did not accept that. {no}")

@@ -180,7 +180,7 @@ class TickTick:
         """One request to the server, logging in to MCP first when needed. Renews the token once on a 401."""
         login = self.login()
         if not login or not login.get("access_token"):
-            raise LoginNeeded("TickTick is not connected yet: ticktick_login.py has to be run once")
+            raise LoginNeeded("TickTick is not connected yet: it is done on the speaker's settings page")
         with self.lock:
             for attempt in range(3):
                 try:
@@ -192,7 +192,7 @@ class TickTick:
                     if e.code == 401:
                         if attempt == 0 and self.renew(login):
                             continue
-                        raise LoginNeeded("the TickTick login has run out: ticktick_login.py has to be run again")
+                        raise LoginNeeded("the TickTick login has run out: connect it again on the speaker's settings page")
                     if e.code in (400, 404) and attempt < 2:   # the server forgot our session: start a new one
                         continue
                     raise

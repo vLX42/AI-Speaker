@@ -57,6 +57,11 @@ button:hover { background: #000; }
 .person .state { flex: 1; text-align: left; }
 .person .test { margin: 0; }
 .after { margin-top: 1.125rem; }
+.accounts { margin-top: 2.25rem; padding-top: 2.25rem; border-top: 1px solid var(--line); }
+.buttons { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin-top: 1.125rem; }
+.buttons .test { margin: 0; }
+.button { font-weight: 600; color: #fff; background: var(--case); border-radius: 999px; padding: .75rem 1.5rem; text-decoration: none; }
+.button:hover { background: #000; }
 .copy { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 1rem; background: var(--paper); border-radius: 6px; padding: .6rem .75rem; margin: .75rem 0; overflow-wrap: anywhere; user-select: all; }
 #ready #told { min-height: 1.5em; color: var(--go); font-weight: 600; }
 #ready #told[data-state=bad] { color: var(--stop); }
@@ -98,8 +103,8 @@ if (document.querySelector("main").dataset.inside === "yes") {
       for (const led of document.querySelectorAll(`.led[data-group=${group}]`)) led.dataset.state = r.state;
     });
     show(get("/check/" + group));
-    const button = section.querySelector(".test");
-    button.addEventListener("click", async () => {
+    const button = section.querySelector("[data-test]");
+    if (button) button.addEventListener("click", async () => {
       const typed = new URLSearchParams();
       for (const box of section.querySelectorAll(".row > input")) typed.set(box.name, box.value);
       button.disabled = true; text.textContent = "Testing"; text.dataset.state = "";

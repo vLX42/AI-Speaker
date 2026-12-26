@@ -8,6 +8,7 @@ it? Delete ~/jarvis/setup_password.json and choose a new one. It is plain http, 
 the wake word. It can start and stop a recording on the Pi, but not play, fetch or delete one.
 
 /spotify connects the Spotify account of each person (spotify_login.py), so Jarvis knows what they usually listen to.
+nemlig.com and TickTick are logged in to on the front page. The nemlig password is used for that one login and not saved.
 """
 import base64
 import hashlib
@@ -28,8 +29,11 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import nemlig
 import spotify_login
 import takes
+import ticktick_login
+from ticktick import LoginNeeded, TickTick
 
 HOME = os.path.expanduser(os.environ.get("JARVIS_HOME", "~/jarvis"))
 ENV, PASSWORD, LOG = (os.path.join(HOME, n) for n in (".env", "setup_password.json", "assistant.log"))
@@ -291,6 +295,115 @@ def spotify_connect(address):
     return f"{shown(who)} is connected." + (f" The last song was {songs[-1]['name']}." if songs else ""), False
 
 
+# ---- nemlig.com and TickTick
+
+ACCOUNTS = ("nemlig", "ticktick")
+NEMLIG = os.path.expanduser(nemlig.LOGIN)
+asked = {}                                                     # state -> (login, when): TickTick logins started here
+
+
+def ticktick():
+    return TickTick(*(os.path.join(HOME, n) for n in ("ticktick.json", "ticktick_token.json", "ticktick_tools.json")))
+
+
+def day(seconds):
+    t = time.localtime(seconds)
+    return f"{t.tm_mday} {time.strftime('%B %Y', t)}"
+
+
+def check_account(which, thorough):
+    """Like check(). nemlig is only asked when thorough: it takes a while and starts the helper."""
+    try:
+        if which == "ticktick":
+            tt = ticktick()
+            login = tt.login()
+            if not login:
+                return "off", "Not connected"
+            tt.rpc("tools/list")
+            return "ok", "Works" + (f" until {day(login['saved'] + login['expires_in'])}" if login.get("expires_in") else "")
+        if not os.path.exists(NEMLIG):
+            return "off", "Not logged in"
+        if not thorough:
+            return "ok", f"Logged in {day(os.path.getmtime(NEMLIG))}"
+        helper = nemlig.Helper()
+        try:
+            n = len(helper.call("get_cart", store="nemlig")["lines"])
+        finally:
+            helper.stop()
+        return "ok", f"Works. {n or 'Nothing'} in the basket"
+    except LoginNeeded:
+        return "bad", "Has run out. Connect again"
+    except nemlig.ShopError as no:
+        return ("bad", "Has run out. Log in again") if "not logged in" in str(no) else ("unknown", "nemlig.com did not answer")
+    except Exception:
+        return "unknown", "No answer. Is the Pi online?"
+
+
+def nemlig_login(email, password):
+    """Returns (message, is it an error). What the helper prints is never shown or saved."""
+    if not email or not password:
+        return "Fill in both the email and the password for nemlig.com.", True
+    command = os.path.expanduser(nemlig.COMMAND)
+    if not os.path.exists(command):
+        return "The nemlig helper is not installed. Run this on the Pi first: bash ~/jarvis/nemlig_login.sh --install-only", True
+    env = {"HOME": os.path.expanduser("~"), "PATH": os.environ.get("PATH", ""), "LANG": "C.UTF-8", "HANDLE_TELEMETRY": "0",
+           "DO_NOT_TRACK": "1", "PYTHON_KEYRING_BACKEND": "keyring.backends.null.Keyring",
+           "HANDLE_NEMLIG_EMAIL": email, "HANDLE_NEMLIG_PASSWORD": password}
+    try:
+        r = subprocess.run([command, "login", "nemlig", "--from-env"], env=env, capture_output=True, timeout=60)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return "No answer from nemlig.com. Try again in a minute.", True
+    if r.returncode == 0:
+        jarvis.restart()                                       # he looks for the login when he starts
+        return "Logged in to nemlig.com. Jarvis is restarting and reads your past orders.", False
+    if "Tjek email og kodeord" in r.stderr.decode("utf-8", "replace"):
+        return "nemlig.com did not accept that email and password.", True
+    return "nemlig.com did not let him in. It may be busy, so try again in a minute.", True
+
+
+def ticktick_connect(query):
+    """TickTick sent the browser back here. Returns (message, is it an error)."""
+    login, when = asked.pop(query.get("state", [""])[0], (None, 0))
+    if not login or time.monotonic() - when > 3600:
+        return "That login is from an earlier try. Press Connect again.", True
+    if not query.get("code"):
+        return "TickTick was told no. Press Connect again and approve it.", True
+    try:
+        tt = ticktick()
+        ticktick_login.finish(tt, login, query["code"][0])
+        tt.refresh_tools(force=True)
+    except (ticktick_login.Refused, LoginNeeded):
+        return "TickTick did not accept the login. Press Connect again.", True
+    except Exception:
+        return "TickTick did not answer properly. Try again in a minute.", True
+    return "TickTick is connected.", False
+
+
+def accounts_page():
+    def section(which, title, what, inside):
+        return (f'<section data-group="{which}"><header><h2>{title}</h2><p class="state" aria-live="polite">Checking</p></header>'
+                f'<p>{what}</p>{inside}</section>')
+
+    def off(which):
+        return (f'<form method="post" action="/{which}"><input type="hidden" name="off" value="1">'
+                '<button class="test">Disconnect</button></form>')
+
+    if os.path.exists(NEMLIG):
+        shop = '<div class="buttons"><button type="button" class="test" data-test>Test nemlig</button>' + off("nemlig") + "</div>"
+    else:
+        shop = ('<form method="post" action="/nemlig"><div class="field"><label for="email">Email</label>'
+                '<input id="email" name="email" type="text" inputmode="email" required autocomplete="off" autocapitalize="off" '
+                'spellcheck="false"></div><div class="field"><label for="shop">Password</label><input id="shop" name="password" '
+                'type="password" required autocomplete="new-password"></div><button class="after">Log in to nemlig</button></form>')
+    todo = bool(ticktick().login())
+    lists = (f'<div class="buttons"><a class="button" href="/ticktick/login">{"Connect again" if todo else "Connect TickTick"}</a>'
+             + (off("ticktick") if todo else "") + "</div>")
+    return ('<div class="accounts">'
+            + section("nemlig", "Groceries", "Puts what you usually buy in your basket at nemlig.com. He can't order or pay. "
+                      "Your password is used once and not saved.", shop)
+            + section("ticktick", "Lists", "Reads and adds to your shopping list and to-dos in TickTick.", lists) + "</div>")
+
+
 # ---- who may come in
 
 class Door:
@@ -345,12 +458,12 @@ jarvis, door = Jarvis(), Door()
 # ---- the page
 
 def lights():
-    """The ring on top of the speaker: twelve lights, four for each part."""
+    """The ring on top of the speaker: twelve lights, shared by the parts."""
     import math
-    out = []
+    out, parts = [], [g[0] for g in GROUPS for _ in range(2)] + [a for a in ACCOUNTS for _ in range(3)]
     for i in range(12):
         a = math.radians(i * 30 - 75)
-        out.append(f'<circle class="led" data-group="{GROUPS[i // 4][0]}" cx="{150 + 118 * math.cos(a):.1f}" '
+        out.append(f'<circle class="led" data-group="{parts[i]}" cx="{150 + 118 * math.cos(a):.1f}" '
                    f'cy="{150 + 118 * math.sin(a):.1f}" r="8"/>')
     return "".join(out)
 
@@ -374,7 +487,7 @@ def settings_form(message="", error=False, typed=None):
         link = f'<a href="{e(url)}" target="_blank" rel="noreferrer noopener">{e(where)}</a>' if url else e(where)
         parts.append(f'<section data-group="{gid}"><header><h2>{e(title)}</h2><p class="state" aria-live="polite">Checking</p></header>'
                      f'<p>{e(what)} {link}.</p>' + "".join(field(*f, env, typed) for f in fields)
-                     + f'<button type="button" class="test">Test {e(title.lower().replace("spotify", "Spotify"))}</button>'
+                     + f'<button type="button" class="test" data-test>Test {e(title.lower().replace("spotify", "Spotify"))}</button>'
                      + ('<p class="other"><a href="/spotify">Connect your Spotify accounts</a></p>' if gid == "spotify" else "") + "</section>")
     others = [n for n in env if n not in KNOWN]
     if others:
@@ -382,7 +495,7 @@ def settings_form(message="", error=False, typed=None):
                      + "".join(field(n, n, True, "", env, typed) for n in others) + "</section>")
     note = f'<p class="note{" error" if error else ""}" role="{"alert" if error else "status"}">{e(message)}</p>' if message else ""
     return (f'{note}<form method="post" action="/save">{"".join(parts)}<div class="save"><button>Save and restart Jarvis</button>'
-            f'<p>Empty fields keep what is saved.</p></div><p class="other"><a href="/record">Record your voices</a></p></form>')
+            f'<p>Empty fields keep what is saved.</p></div></form>{accounts_page()}<p class="other"><a href="/record">Record your voices</a></p>')
 
 
 def password_form(message=""):
@@ -452,6 +565,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.page(f'<h2>{"Not connected" if error else "Done"}</h2><p class="note{" error" if error else ""}">'
                              f'{html.escape(message)}</p><p class="other"><a href="/spotify">Back to the Spotify page</a></p>',
                              400 if error else 200, inside="spotify")
+        if path == "/ticktick" and "state=" in self.path:      # from TickTick's page: no cookie here either
+            message, error = ticktick_connect(urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query))
+            return self.page(f'<h2>{"Not connected" if error else "Done"}</h2><p class="note{" error" if error else ""}">'
+                             f'{html.escape(message)}</p><p class="other"><a href="/">Back to settings</a></p>',
+                             400 if error else 200, inside="account")
         if path == "/spotify" and not self.signed_in():
             return self.go_home()
         if not self.signed_in():
@@ -468,6 +586,18 @@ class Handler(BaseHTTPRequestHandler):
             state = secrets.token_urlsafe(24)
             waiting[state] = who, time.monotonic()
             return self.send(303, "", headers=(("Location", spotify_login.login_url(client, state)),))
+        if path == "/ticktick/login":
+            for old in [k for k, (_, t) in asked.copy().items() if time.monotonic() - t > 3600]:
+                asked.pop(old, None)
+            try:
+                link, state, login = ticktick_login.begin(ticktick(), f"http://{self.headers['Host']}/ticktick")
+            except Exception:
+                return self.page(settings_form("TickTick did not answer. Try again in a minute.", True), 502, inside="yes")
+            asked[state] = login, time.monotonic()
+            return self.send(303, "", headers=(("Location", link),))
+        if path[1:].startswith("check/") and path[7:] in ACCOUNTS:
+            state, text = check_account(path[7:], False)
+            return self.send(200, json.dumps({"state": state, "text": text}), "application/json")
         if path == "/jarvis":
             return self.send(200, json.dumps({"state": jarvis.state()}), "application/json")
         if path.startswith("/check/") and path[7:] in {g[0] for g in GROUPS}:
@@ -513,6 +643,21 @@ class Handler(BaseHTTPRequestHandler):
                 env[name] = value or env.get(name, "")
             state, text = check(self.path[7:], env)
             return self.send(200, json.dumps({"state": state, "text": text}), "application/json")
+        if self.path == "/check/nemlig":
+            state, text = check_account("nemlig", True)
+            return self.send(200, json.dumps({"state": state, "text": text}), "application/json")
+        if self.path in ("/nemlig", "/ticktick"):
+            if self.path == "/nemlig" and not one("off"):
+                message, error = nemlig_login(one("email").strip(), one("password"))
+                return self.page(settings_form(message, error), 400 if error else 200, inside="yes")
+            if one("off"):
+                saved = NEMLIG if self.path == "/nemlig" else ticktick().token_path
+                if os.path.exists(saved):
+                    os.remove(saved)
+                    if self.path == "/nemlig":
+                        jarvis.restart()
+                    return self.page(settings_form(f"{'nemlig.com' if self.path == '/nemlig' else 'TickTick'} is disconnected."), inside="yes")
+            return self.go_home()
         if self.path == "/spotify":
             if one("off"):
                 with spotify_login.changing() as data:

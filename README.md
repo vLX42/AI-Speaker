@@ -151,7 +151,8 @@ Optional extras:
   `eq/sweep.py out.npz speaker` (it plays loud tones) and then `eq/response.py out.npz`.
 - **Settings page:** put `pi/player/jarvis-setup.service` in `~/.config/systemd/user/`, run
   `systemctl --user enable --now jarvis-setup` and open `http://<pi>:8080`. You choose a password the first time. It sets
-  everything in `.env`, has test buttons for Spotify, Jellyfin and the voice, and never shows a saved key again.
+  everything in `.env`, has test buttons for Spotify, Jellyfin and the voice, and never shows a saved key again. You also log in to nemlig.com
+  and TickTick there.
   `/record` on the same address needs no password. Press your name, walk around saying "Hey Jarvis" about 40 times with a short pause after
   each, press Stop. The Pi's own mics record it to `~/jarvis/training`. Do a quarter of an hour of "TV and talk" as well.
 - **Teaching it your voices.** `venv/bin/python train_wake.py --save` trains a small check on those recordings (4 minutes on the Pi) that decides
@@ -165,8 +166,9 @@ Optional extras:
   `systemctl --user enable --now jarvis-screen`, and a Jarvis logo bounces round like on an old DVD player.
 - **A broken mic:** `--without-mics 6` leaves mic 6 out.
 - Radio needs a player program on the Pi: `sudo apt install ffmpeg` (or mpv).
-- nemlig.com needs one login on the Pi: `bash ~/jarvis/nemlig_login.sh`. Your password is not saved, only the login
-  cookie. Without it the nemlig tools are just not there.
+- nemlig.com needs a helper on the Pi: `bash ~/jarvis/nemlig_login.sh --install-only`. Then log in on the settings page. Your password is not
+  saved, only the login cookie. Without it the nemlig tools are just not there.
+- TickTick: press Connect on the settings page and approve it. Without the page there is `ticktick_login.py`.
 - New films and series need two more lines in `~/jarvis/.env`: `JELLYFIN_URL=http://<server>:8096` and
   `JELLYFIN_API_KEY=...` (made in Jellyfin under Dashboard, API Keys).
 - The receiver part reads the address from `~/jarvis/player/receiver-volume.env`, the same file the volume bridge uses.
