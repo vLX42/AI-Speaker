@@ -180,16 +180,27 @@ Optional extras:
   so if that was on the music input it is turned back on. Other TVs get the receiver's HDMI command, which my Pioneer ignores.
 - Leave parts out with `--skip`, for example `--skip radio receiver`.
 
-## Not verified
+## What is tried for real, and what isn't
 
-- nemlig.com with a real account. So far it is tested against a stand-in shop that answers in nemlig's format.
-- The first version of the case and the taller body for the 108 mm speaker are printed. The new lid with the lock ring is not.
-  The speaker's sizes were read off photos with a ruler in them, good to about a millimetre.
-  Print `fit_test.stl` first, it takes ten minutes.
+Works here:
+
+- Asking out loud for music, playlists, radio, volume, news, weather and TickTick tasks.
+- Turning the LG TV on and off and opening apps, and switching the receiver.
+- nemlig.com with a real account: it read all 25 past orders, looks up products and prices, and sees the basket.
+- What is new on a real Jellyfin server.
+- The case for the 108 mm speaker, with the lid and its lock ring. Sound measured, see [case/README.md](case/README.md).
+
+Not yet:
+
+- Putting something in a real nemlig basket. That part is only tested against a stand-in shop.
+- The taller upper body and its silicone seal. Not printed yet.
+
+Good to know:
+
 - It is built for my living room: one Pi, Danish, a Pioneer receiver. Expect to change things.
-- Everything runs on the Pi with the real voice model, but the newest parts were tested with typed questions and a
-  computer voice, with the sound going to a file. Not tried yet: a real
-  Jellyfin server. The LG TV going off, coming on and opening apps works on the real one.
+- Put a heatsink on the Pi. In the closed case mine runs at 74 to 76 C and has slowed itself down from the heat.
+- The speaker's sizes were read off photos with a ruler in them, good to about a millimetre. Print `fit_test.stl` first, it takes ten
+  minutes.
 - The play and skip buttons on the receiver's remote do not control Spotify. The receiver tells the network nothing about them, and
   nothing came over HDMI either, with its HDMI CEC setting on.
 - Known misses: it sometimes sets the same timer twice or answers a command with a short "it's done" anyway, it sometimes shortens a long playlist name and picks the wrong one, and it can answer what something

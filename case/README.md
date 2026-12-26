@@ -225,27 +225,33 @@ gives up, and the bore is as wide as the length allows to keep wind noise down.
 It cannot be swapped any more. Booming on one note: push a wad of foam into the tube, that makes it a
 closed box. Thin: nothing to gain from the port, this speaker has no more bass to give.
 
-## Not verified
+## What is tried for real, and what isn't
 
-The lid, the bracket, the lock ring and the body have been printed. The lid did not go all the way down: the lock ring and its hooks met the
-USB and network sockets, where the model said 1.3 mm of room. The upper body is now 4 mm taller (5.3 mm of room), and has the groove for
-the seal. That one is not printed yet, and the seal is not tried. The O-rings worked; the four small screws that held the bracket did not
-and the bracket was too tight at the mics' corners, hence the lock ring and 0.8 mm of room there. The rest is checked in the model only: no part
-overlaps another or the boards, and the clearances in `out/report.json` (speaker frame to the port's
-mouth 5.3 mm, to the feet 4.8 mm, basket to the hole 1.25 mm, cone to the deflector 7.5 mm, flex cable
-socket to the lid 3.4 mm if the socket is 2 mm tall). Calculated, not measured: the mic channel
-(the little room inside the O-ring, 1 mm of 2.2 mm bore, 5 mm funnel) resonates at about 15 kHz, above the
-8 kHz Jarvis uses.
-The O-rings' thickness is assumed, not measured: 1.8 mm, the standard for these sizes. If yours differ, set
-`oring_cs`, `oring_sq` and `mic_oring_id` in `jarvis_case.py` and rebuild. The rings at the posts give the board a soft
-seat that cannot buzz.
-The mic board itself was only read off Seeed's drawing of its top face. Look at yours before printing: the
-mic rings need 4.5 mm of bare board round the middle of each mic (only the mic inside, no small parts under
-the ring), and the bracket touches the underside 1.5 mm in from the edge at the
-six mic corners. Between the tab and the board's edge there is a 0.8 mm slit under each ring, closed
-below by the bracket.
-O-rings are much stiffer than foam: the ten of them push back with roughly 100 N in all, which the
-six hooks hold, one right beside each mic. If the lock ring turns too hard or too loosely, change `LK_T` by 0.2.
-Not checked: real fit, the sound, mic pickup through the holes, the feel of the button, whether
-the cap rattles when the speaker plays, and heat. The Pi runs at 64 C in open air today; the case has
-cable openings low and fourteen gills high, but a heatsink on the Pi is a good idea.
+Printed and in use:
+
+- Both bodies, feet, lid, bracket and lock ring. The 108 mm speaker fits and the Pi, the HAT and the plugs have room.
+- The O-rings, 1.8 mm thick. If yours differ, set `oring_cs`, `oring_sq` and `mic_oring_id` in `jarvis_case.py` and rebuild.
+- The mics hear through the holes in the lid: he wakes on normal calls in the living room.
+- The sound, measured. See the tape trick and the equaliser above.
+
+Went wrong, and changed:
+
+- Four small screws held the first bracket, and they did not hold. Hence the lock ring.
+- The bracket was too tight at the mics' corners. It has 0.8 mm of room there now.
+- The lid did not go all the way down: the lock ring's hooks met the USB and network sockets, where the model said 1.3 mm of
+  room. The upper body is now 4 mm taller, which gives 5.3 mm.
+- The seam leaked. Tape fixed it, and the new upper body has a groove for a proper seal.
+- **It gets warm.** The Pi ran at 64 C in open air and at 74 to 76 C in the case, doing nothing much, and it has slowed itself down from the
+  heat. The openings are not enough on their own, so put a heatsink on it.
+
+Not yet:
+
+- The taller upper body, the silicone and the O-rings round its screws. Not printed or tried. The flex cable has to reach 4 mm further too.
+- The feel of the button, and whether its cap rattles when the speaker plays.
+- If the lock ring turns too hard or too loosely, change `LK_T` by 0.2. The ten O-rings push back with roughly 100 N in all
+  (calculated), which its six hooks have to hold.
+
+Look at your own mic board before printing, mine was read off Seeed's drawing: the mic rings need 4.5 mm of bare board round the
+middle of each mic, and the bracket touches the underside 1.5 mm in from the edge at the six mic corners.
+
+All clearances are in `out/report.json`. Calculated, not measured: the mic channel resonates at about 15 kHz, above the 8 kHz Jarvis uses.
