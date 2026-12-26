@@ -169,6 +169,14 @@ def song_score(query, song):
     return best
 
 
+def is_song(query, song):
+    """Is this search result what they asked for? Spotify's search always returns something. The artist may be misheard:
+    'Hello Adell' and 'Lamb Bee Line' are close enough to name and artist together."""
+    said, name, by = norm(query), norm(song["name"]), norm(" ".join(song["by"]))
+    return song_score(query, song) >= 0.85 or any(
+        difflib.SequenceMatcher(None, said, both).ratio() >= 0.9 for both in (f"{name} {by}", f"{by} {name}"))
+
+
 class Spotify:
     def __init__(self, settings=SETTINGS, cache=CACHE, history=HISTORY):
         self.cfg = dict(DEFAULTS)
@@ -470,7 +478,8 @@ class Spotify:
                 if not it:                                 # the API leaves holes for items it will not show
                     continue
                 by = ", ".join(a["name"] for a in it.get("artists") or []) or ((it.get("owner") or {}).get("display_name") or "")
-                hits.append({"kind": kind, "name": it["name"], "uri": it["uri"], "by": by})
+                hits.append({"kind": kind, "name": it["name"], "uri": it["uri"], "by": by,
+                             "artists": [a["name"] for a in it.get("artists") or []]})
         return hits
 
     @staticmethod
@@ -546,18 +555,27 @@ class Spotify:
                     return self.start(found[0], f"the {name} library (nothing matched in the {label} one)", shuffle)
                 elsewhere[name] = {"candidates": [self.brief(p) for p in found], "playlists": self.own_playlists(other, limit=150)}
         try:
-            found = self.catalog(query, [kind] if kind else None)
+            found = self.catalog(query, [kind] if kind else None, limit=10)
         except Exception as e:
             return {"played": False, "reason": f"Spotify search failed: {type(e).__name__}: {e}",
                     "candidates": [self.brief(p) for p in hits]}
+        songs = [p for p in found or [] if p["kind"] == "track"]
+        wrong = [p for p in songs if not is_song(query, {"name": p["name"], "by": p["artists"]})]
+        found = found and [p for p in found if p not in wrong]
         if found:
             # Spotify ranks each kind well; across kinds take the name closest to what was said
             order = {"artist": 0, "track": 1, "album": 2, "playlist": 3}
             first = {}
             for p in found:
                 first.setdefault(p["kind"], p)
-            pick = max(first.values(), key=lambda p: (round(match_score(query, p["name"]), 1), -order[p["kind"]]))
-            return self.start(pick, "Spotify search", shuffle)
+            close = lambda p: max(match_score(query, p["name"]), song_score(query, {"name": p["name"], "by": p["artists"]}) if p["kind"] == "track" else 0)
+            pick = max(first.values(), key=lambda p: (round(close(p), 1), -order[p["kind"]]))
+            if not wrong or pick["kind"] in ("track", "playlist") or match_score(query, pick["name"] + " " + pick["by"]) >= 0.7:
+                return self.start(pick, "Spotify search", shuffle)
+        if wrong:
+            return {"played": False, "candidates": [self.brief(p) for p in ([pick] if found else []) + wrong[:5]],
+                    "reason": "Spotify found nothing by that name; the candidates are only what came closest. If you may have misheard "
+                              "or misspelled it, call play_music once more with another spelling. Otherwise ask the user."}
         out = {"played": False, "candidates": [self.brief(p) for p in hits], "own_playlists": self.own_playlists(user),
                "reason": "no clear match by name. Pick what fits the request from candidates or own_playlists (think of "
                          "other words for the same thing, also in English) and call play_music again with that exact "
