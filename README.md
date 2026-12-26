@@ -149,7 +149,7 @@ Optional extras:
 ## Not verified
 
 - nemlig.com with a real account. So far it is tested against a stand-in shop that answers in nemlig's format.
-- The first version of the case is printed. The new lid with the lock ring, and the taller body for the 108 mm speaker, are not.
+- The first version of the case and the taller body for the 108 mm speaker are printed. The new lid with the lock ring is not.
   The speaker's sizes were read off photos with a ruler in them, good to about a millimetre.
   Print `fit_test.stl` first, it takes ten minutes.
 - It is built for my living room: one Pi, Danish, a Pioneer receiver. Expect to change things.

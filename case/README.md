@@ -78,7 +78,9 @@ between 130 and 200 Hz. A shorter channel only makes the hump bigger. A port com
 
 The rim seals on 2 mm at the flats, so use soft foam tape. Speaker screws M3 x 10. The rubber pads go under the feet's
 screws, so put those on last. Plastic for the three parts: about 300 g of PLA (4 walls, 35 % infill), 239 g of it the lower body.
-Not printed yet, and how a woofer without a tweeter sounds firing down is not tried.
+Printed and in use. Seal it well: closing one air gap gave 5 to 7 dB more bass between 125 and 180 Hz. Without a
+tweeter and firing down it is dull on its own, about 15 dB down from 2 to 5.5 kHz. The equaliser in `pi/player/eq/`
+is made for it and brings that to 2 dB, measured with the mics in the lid.
 
 ## Printing
 

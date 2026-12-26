@@ -1,10 +1,13 @@
-# The speaker's correction, from a measurement with Jarvis's own mics (sweep.py). Read each time a sound starts.
-# Below 70 Hz it only distorts, so that is taken out; the two humps come down; bass and treble go up a little.
-hp 70 0.54
-hp 70 1.31
-peak 145 4 1.0
-peak 245 -5 1.8
-peak 890 -4.5 2.0
-high 2400 4 0.7
-gain 0
+# The speaker's correction for a 108 mm speaker in the taller case, sealed all round. From a measurement with Jarvis's
+# own mics (sweep.py). Read each time a sound starts.
+# Below 65 Hz it only distorts, so that is taken out; the humps at 200 and 900 Hz come down; bass and treble go up.
+# The bass boost gives in when it gets loud, because this speaker starts to distort at 100 Hz.
+hp 65 0.54
+hp 65 1.31
+bass 90 8.4 0.95 -11
+peak 194 -8.5 1.6
+peak 983 -6.9 1.1
+peak 3500 7 0.7
+high 2200 7 0.7
+gain 3
 limit -1

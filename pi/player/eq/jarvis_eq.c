@@ -1,6 +1,7 @@
 /* Equaliser and limiter for the small speaker, as a LADSPA plugin so ALSA can run it (see asoundrc).
  * Reads eq.txt next to the plugin each time a sound starts, so it can be changed without building:
- *     gain DB | hp HZ Q | peak HZ DB Q | high HZ DB Q | low HZ DB Q | limit DB
+ *     gain DB | hp HZ Q | peak HZ DB Q | high HZ DB Q | low HZ DB Q | limit DB | bass HZ DB Q LIMIT
+ * bass is a peak whose added part never gets louder than LIMIT: full boost when quiet, less when loud.
  * Build:  gcc -O2 -shared -fPIC -o jarvis_eq.so jarvis_eq.c -lm
  */
 #define _GNU_SOURCE
@@ -30,7 +31,23 @@ typedef struct Descriptor {
 
 #define MAX 16
 typedef struct { double b0, b1, b2, a1, a2, z1, z2; } Biquad;
-typedef struct { Data *in, *out; Biquad f[MAX]; int n; double gain, limit, env, release; } Eq;
+typedef struct { Data *in, *out; Biquad f[MAX], band; int n; double gain, limit, env, release, bass, bass_limit, bass_env; } Eq;
+
+static double step(Biquad *q, double x)
+{
+    double y = q->b0 * x + q->z1;
+    q->z1 = q->b1 * x - q->a1 * y + q->z2 + 1e-20;                     /* the tiny number keeps silence cheap */
+    q->z2 = q->b2 * x - q->a2 * y;
+    return y;
+}
+
+/* x, held at the limit when it is louder than that, back up in 0.15 s */
+static double hold(double x, double limit, double *env, double release)
+{
+    double level = fabs(x);
+    *env = level > *env ? level : level + release * (*env - level);
+    return *env > limit ? x * limit / *env : x;
+}
 
 static void biquad(Biquad *q, const char *kind, double hz, double db, double Q, double rate)
 {
@@ -38,6 +55,9 @@ static void biquad(Biquad *q, const char *kind, double hz, double db, double Q, 
     if (!strcmp(kind, "hp")) {
         a0 = 1 + al;
         *q = (Biquad){ (1 + c) / 2, -(1 + c), (1 + c) / 2, -2 * c, 1 - al, 0, 0 };
+    } else if (!strcmp(kind, "bass")) {
+        a0 = 1 + al;
+        *q = (Biquad){ al, 0, -al, -2 * c, 1 - al, 0, 0 };
     } else if (!strcmp(kind, "peak")) {
         a0 = 1 + al / A;
         *q = (Biquad){ 1 + al * A, -2 * c, 1 - al * A, -2 * c, 1 - al / A, 0, 0 };
@@ -53,6 +73,7 @@ static void biquad(Biquad *q, const char *kind, double hz, double db, double Q, 
 
 static Handle make(const Descriptor *d, unsigned long rate)
 {
+    (void)d;
     Eq *e = calloc(1, sizeof *e);
     Dl_info here;
     char path[4096] = "", line[256], kind[16], *slash;
@@ -62,13 +83,16 @@ static Handle make(const Descriptor *d, unsigned long rate)
     strcpy((slash = strrchr(path, '/')) ? slash + 1 : path, "eq.txt");
     FILE *f = fopen(path, "r");
     while (f && fgets(line, sizeof line, f)) {
-        double a = 0, b = 0, c = 0;
-        int n = sscanf(line, "%15s %lf %lf %lf", kind, &a, &b, &c);
+        double a = 0, b = 0, c = 0, d2 = 0;
+        int n = sscanf(line, "%15s %lf %lf %lf %lf", kind, &a, &b, &c, &d2);
         if (n < 2 || kind[0] == '#') continue;
         if (!strcmp(kind, "gain")) e->gain = pow(10, a / 20);
         else if (!strcmp(kind, "limit")) e->limit = pow(10, a / 20);
         else if (e->n == MAX || a < 10 || a > rate * 0.45) continue;
-        else if (!strcmp(kind, "hp") && n >= 3 && b > 0) biquad(&e->f[e->n++], kind, a, 0, b, rate);
+        else if (!strcmp(kind, "bass") && n == 5 && c > 0) {
+            biquad(&e->band, kind, a, 0, c, rate);
+            e->bass = pow(10, b / 20) - 1; e->bass_limit = pow(10, d2 / 20);
+        } else if (!strcmp(kind, "hp") && n >= 3 && b > 0) biquad(&e->f[e->n++], kind, a, 0, b, rate);
         else if ((!strcmp(kind, "peak") || !strcmp(kind, "high") || !strcmp(kind, "low")) && n == 4 && c > 0)
             biquad(&e->f[e->n++], kind, a, b, c, rate);
     }
@@ -83,16 +107,9 @@ static void run(Handle h, unsigned long n)
     Eq *e = h;
     for (unsigned long i = 0; i < n; i++) {
         double x = e->in[i] * e->gain;
-        for (int k = 0; k < e->n; k++) {
-            Biquad *q = &e->f[k];
-            double y = q->b0 * x + q->z1;
-            q->z1 = q->b1 * x - q->a1 * y + q->z2 + 1e-20;             /* the tiny number keeps silence cheap */
-            q->z2 = q->b2 * x - q->a2 * y;
-            x = y;
-        }
-        double level = fabs(x);
-        e->env = level > e->env ? level : level + e->release * (e->env - level);
-        e->out[i] = e->env > e->limit ? x * e->limit / e->env : x;     /* never past the limit, back up in 0.15 s */
+        for (int k = 0; k < e->n; k++) x = step(&e->f[k], x);
+        if (e->bass) x += hold(e->bass * step(&e->band, x), e->bass_limit, &e->bass_env, e->release);
+        e->out[i] = hold(x, e->limit, &e->env, e->release);
     }
 }
 
