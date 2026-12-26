@@ -1,6 +1,6 @@
 # Jarvis case
 
-Round body, 150 mm wide and 117 mm tall, on four feet. The speaker screws on from below, under the
+Round body, 150 mm wide and 121 mm tall, on four feet. The speaker screws on from below, under the
 body, and fires down into a 23 mm gap over a cone that turns the sound outward. Its magnet goes up
 into a closed room with a tuned port. Pi and HAT sit in their own room above that. The mic board
 hangs under the lid, held by a ring that twists in, joined to the HAT by its flex cable only. A 15 mm cap
@@ -38,7 +38,7 @@ at the top of `jarvis_case.py` and run it again (takes 20 seconds).
 The stack height no longer decides where the mics sit. The mic board is pressed up against posts under the lid,
 so lid, posts and the mics' sound holes are one printed part and the mics end up right under their holes
 whatever the stack does. `stack_h` and `head` only set how tall the body is. Under the mic board there are
-5.6 mm to the tallest part of the HAT, which is where the spare flex cable folds away. Still check
+9.6 mm to the tallest part of the HAT, which is where the spare flex cable folds away. Still check
 what sticks out under the Pi at its four holes: the posts have 6.2 mm wide, 2.3 mm deep pockets for
 screw heads or nuts.
 
@@ -50,7 +50,7 @@ cd case && /Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd jarvis_ca
 
 For a 4 inch woofer (8 ohm, "S1063ER" on its magnet) in place of the small one. Only `body_lower.stl`, `feet.stl`
 and `fit_test.stl` in `out_4inch/print/` are different. Upper body, lid and the small parts are the same as in
-`out/print/`, so already printed ones can stay. The whole thing gets 51 mm taller: 168 mm, still 150 mm wide.
+`out/print/`, so already printed ones can stay. The whole thing gets 51 mm taller: 172 mm, still 150 mm wide.
 
 ![Cut open, with the 108 mm speaker](renders/section_4inch.jpg)
 ![The back, with the port](renders/back_4inch.jpg)
@@ -79,9 +79,46 @@ between 130 and 200 Hz. A shorter channel only makes the hump bigger. A port com
 
 The rim seals on 2 mm at the flats, so use soft foam tape. Speaker screws M3 x 10. The rubber pads go under the feet's
 screws, so put those on last. Plastic for the three parts: about 300 g of PLA (4 walls, 35 % infill), 239 g of it the lower body.
-Printed and in use. Seal it well: closing one air gap gave 5 to 7 dB more bass between 125 and 180 Hz. Without a
-tweeter and firing down it is dull on its own, about 15 dB down from 2 to 5.5 kHz. The equaliser in `pi/player/eq/`
-is made for it and brings that to 2 dB, measured with the mics in the lid.
+Printed and in use.
+
+### Make it airtight: the electrical tape trick
+
+My first one leaked in the seam between the two bodies. Strips of rubber in there didn't help. What did: electrical tape, stretched
+tight all the way round the outside. Black tape on a black case, you hardly see it. I played the same sweep before and after
+and recorded it with Jarvis's own mics. Same equaliser, compared with the midrange:
+
+| | Leaking | Taped | Gain |
+|---|---|---|---|
+| 71 Hz | -16.1 dB | -14.6 dB | 1.5 dB |
+| 101 Hz | -8.5 dB | -7.1 dB | 1.4 dB |
+| 127 Hz | -3.2 dB | +2.2 dB | 5.4 dB |
+| 160 Hz | -1.7 dB | +5.0 dB | 6.7 dB |
+| 202 Hz | +0.1 dB | +2.5 dB | 2.4 dB |
+
+That is about 3 dB more bass from 70 to 200 Hz, for one round of tape, and more than any equaliser setting did there. The upper body
+has a groove for a proper seal now (see Assembly). If you don't want to wait for silicone to dry, use tape.
+
+To test your own, stop Jarvis and the music, and run this on the Pi before and after. It plays loud tones:
+
+```bash
+cd ~/jarvis/player/eq && ~/jarvis/venv/bin/python sweep.py before.npz speaker && ~/jarvis/venv/bin/python response.py before.npz
+```
+
+### The equaliser
+
+Seal it first, then tune: a tuning made for a leaking box is wrong for a tight one. Without a tweeter and firing down it is dull on its
+own. `pi/player/eq/eq.txt` is made for the sealed case, measured the same way:
+
+| | No equaliser, leaking | Equaliser, leaking | New equaliser, taped |
+|---|---|---|---|
+| 70 to 100 Hz | -18 dB | -12 dB | -9 dB |
+| 100 to 125 Hz | -13 dB | -7 dB | -4 dB |
+| 125 to 200 Hz | -7 dB | -2 dB | +1 dB |
+| 2 to 5.5 kHz | -15 dB | -5 dB | -2 dB |
+| Unevenness, 125 Hz to 12 kHz | 7.4 dB | 3.0 dB | 2.1 dB |
+
+Distortion at full volume went from 16 % to 9 % at 100 Hz and from 4 % to 1 % at 200 Hz. The mics sit in the lid and the
+speaker fires down, so these are good for comparing before and after, not for comparing with other speakers.
 
 ## Printing
 
@@ -111,9 +148,12 @@ All screws go straight into 2.6 mm printed holes.
 - 3 x M3 x 10 countersunk: lid
 - 4 x O-ring 3.15 mm inside, 1.8 mm thick (the smallest in Lidl's Parkside 419-piece set): one on the pin of each
   of those posts. The mic board rests on them
+- 4 more of the same O-ring: round the screws between the two bodies, in the seats in the upper one's underside. Those
+  screw holes go right through the floor, so without a ring they leak
 - 6 x O-ring 5 mm inside, 1.8 mm thick (also in the Parkside set): one round each mic, squeezed between lid and board. 5.3 mm inside also
   fits. Smaller does not go round the mic, larger lands on the LED beside it (there is 0.3 mm to spare)
-- A strip of soft foam, 2 to 3 mm thick, between the two body halves
+- Neutral silicone (the kind for bathrooms, not the one that smells of vinegar) and a little vaseline: the seal between
+  the two bodies. Rubber strips did not get it airtight. Or electrical tape round the outside, see above
 - Thin foam tape or a bead of flexible glue: a ring on the back of the speaker's rim. The flat it seals on is
   only 2.5 mm wide at the sides
 - Hot glue or putty for the speaker wire hole
@@ -123,8 +163,11 @@ All screws go straight into 2.6 mm printed holes.
 
 1. Speaker wire: push the bare end down through the hole in the upper body's floor, so the plug for
    the HAT stays in the electronics room.
-2. Foam strip on the rim, upper body onto lower body, four screws from the electronics room. Pull the
-   wire out through the big hole in the underside. Seal the wire hole.
+2. The seal, best done the day before, without any electronics in it. Upper body upside down: fill the groove with silicone, a bit
+   more than level, and lay an O-ring in the seat at each screw. Wipe a thin film of vaseline on the lower body's rim, so
+   the silicone does not stick to it. Pull the wire out through the big hole in the underside, put the bodies together and turn
+   the four screws in from the electronics room, crosswise, until they meet. Wipe off what comes out and leave it overnight.
+   It is now a gasket cast to fit, warped prints and all, and the bodies still come apart. Seal the wire hole.
 3. Bend the speaker's solder tabs in. Solder the wire to the speaker, outside the case. Foam ring on
    the back of its rim, magnet up through the hole, four screws from below. The frame's shorter sides
    point at the port and away from it.
@@ -184,9 +227,10 @@ closed box. Thin: nothing to gain from the port, this speaker has no more bass t
 
 ## Not verified
 
-The lid, the bracket and the body have been printed once. The O-rings worked; the four small screws that held the bracket did not
-and the bracket was too tight at the mics' corners, hence the lock ring and 0.8 mm of room there. That new version is not printed
-yet: putting it in and turning it was only simulated. The rest is checked in the model only: no part
+The lid, the bracket, the lock ring and the body have been printed. The lid did not go all the way down: the lock ring and its hooks met the
+USB and network sockets, where the model said 1.3 mm of room. The upper body is now 4 mm taller (5.3 mm of room), and has the groove for
+the seal. That one is not printed yet, and the seal is not tried. The O-rings worked; the four small screws that held the bracket did not
+and the bracket was too tight at the mics' corners, hence the lock ring and 0.8 mm of room there. The rest is checked in the model only: no part
 overlaps another or the boards, and the clearances in `out/report.json` (speaker frame to the port's
 mouth 5.3 mm, to the feet 4.8 mm, basket to the hole 1.25 mm, cone to the deflector 7.5 mm, flex cable
 socket to the lid 3.4 mm if the socket is 2 mm tall). Calculated, not measured: the mic channel

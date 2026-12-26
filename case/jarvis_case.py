@@ -44,7 +44,8 @@ P = dict(
     spk_corner=7.0,        # radius of the frame's corners
     # --- stack of Pi + HAT + mic array (from Seeed's photo and drawings, about +-1 mm) ---
     stack_h=26.6,          # underside of the Pi's board to where the mic board's top face is in Seeed's own stack
-    head=6.0,              # from there up to the underside of the lid. These two set the height of the body.
+    head=10.0,             # from there up to the underside of the lid. These two set the height of the body.
+                           # It was 6: on paper that left 1.3 mm between the lid's hooks and the USB sockets, in the printed one they touched
                            # The mic board itself no longer stands on the HAT: it hangs from the lid, joined by the flex cable only
     # --- acoustics ---
     gap=23.0,              # air under the body: the speaker hangs in it and the sound comes out of it
@@ -67,6 +68,10 @@ P = dict(
     lid_t=3.2,
     lid_skirt=5.0,         # how far the lid's rim comes down the side
     lap=2.5,               # overlap of lid and body
+    # the seam between the two bodies, which has to be airtight: a groove in the upper one's underside, right over the lower
+    # one's wall, for a bead of silicone. And an O-ring round each of the four screws, whose holes go through the floor
+    seal_w=2.2, seal_d=1.5, seal_in=0.4,     # the groove's width and depth, and how far out from the wall's inner side it starts
+    seal_ring_d=7.2, seal_ring_h=1.35,       # a seat for a 3.15 x 1.8 O-ring, which gets squeezed by a quarter
     mic_oring_id=5.0,      # the O-ring round each mic, squeezed between lid and board: inside diameter (the Parkside set
                            # has this size). 5.0 to 5.3 fits, a smaller one will not go round the mic and a larger
                            # one lands on the LED beside it. Same thickness as the one below
@@ -483,9 +488,13 @@ def make_upper():
         x, y = pol(JOINT_R, a)
         holes.append(cyl(1.7, Z_J - 1, Z_F1 + 1, x, y))
     holes += [cyl(2.0, Z_J - 1, Z_F1 + 1, *WIRE), cone(2.0, 4.5, Z_F1 - 1.5, Z_F1 + 0.01, *WIRE)]     # speaker wire, sealed with glue
+    holes.append(ring(SEAL_R0, SEAL_R0 + P["seal_w"], Z_J - 1, Z_J + P["seal_d"]))     # the groove for the seal
+    for a in JOINT_ANG:
+        holes.append(cyl(P["seal_ring_d"] / 2, Z_J - 1, Z_J + P["seal_ring_h"], *pol(JOINT_R, a)))
     return cut(s, *holes, seam(Z_J), seam(Z_WS))
 
 
+SEAL_R0 = r_out(Z_J, P["wall"]) + P["seal_in"]
 WIRE = (-44.0, -36.0)
 
 # ---------------------------------------------------------------- lid and light ring
@@ -828,6 +837,10 @@ def main():
         "lock ring to the upper body": gap(parts["lock_ring"], parts["body_upper"]),
         "lid's hooks to the upper body": gap(fuse(*[hook(a) for a in MIC_ANG]).common(slab(OUT, 0, Z_LU - 0.2)), parts["body_upper"]),
         "lid's hooks to the pi's tallest socket": round(Z_LK + HK_TIP - LK_R - 1.2 - (Z_PT + 16.0), 2),
+        "seal groove: flat left outside it, and between it and the O-ring seats": [round(r_out(Z_J) + 0.15 - 0.8 - SEAL_R0 - P["seal_w"], 2), round(SEAL_R0 - JOINT_R - P["seal_ring_d"] / 2, 2)],
+        "O-ring seat to the edge of the screw column under it": round(4.5 - P["seal_ring_d"] / 2, 2),
+        "O-ring round a joint screw: how much it is squeezed, percent": round(100 * (1 - P["seal_ring_h"] / P["oring_cs"])),
+        "lock ring to the pi's tallest socket": round(Z_LK - (Z_PT + 16.0), 2),
         "lock ring to the hat": gap(parts["lock_ring"], dm["hat"]),
         "mic board to the pins on the posts (it rests on the O-rings, not on these)": round(P["oring_sq"] - PIN_H, 2),
         "O-ring: how much it is squeezed, percent": round(100 * (1 - P["oring_sq"] / P["oring_cs"])),

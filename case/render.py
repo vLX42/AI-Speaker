@@ -5,6 +5,7 @@ views: front, back, section, exploded, under, top, lid (the lid alone from below
        lock (lid from below with mic board, bracket and lock ring in it)
 JARVIS_SPEAKER=4inch in front: the version for the 108 mm speaker, from out_4inch/ (front, back, section, exploded, under)
 """
+import json
 import math
 import os
 import sys
@@ -20,6 +21,8 @@ SAMPLES = int(args[2]) if len(args) > 2 else 48
 HERE = os.path.dirname(os.path.abspath(__file__))
 BIG = os.environ.get("JARVIS_SPEAKER") == "4inch"             # the taller body for the 108 mm speaker
 SRC = os.path.join(HERE, "out_4inch" if BIG else "out", "section" if VIEW == "section" else "assembly")
+
+TOP = json.load(open(os.path.join(os.path.dirname(SRC), "report.json")))["levels"]["top"]     # mm, the lid's top face
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
@@ -118,7 +121,7 @@ for f in sorted(os.listdir(SRC)):
 if VIEW in ("front", "back", "top", "exploded"):              # the lid's three screws, M3 socket heads
     steel, dark = material("screw", (0.60, 0.60, 0.61), 0.28, 1.0), material("hex hole", (0.01, 0.01, 0.01), 0.6)
     for a in (60, 180, 300):
-        at = (60.5 * math.cos(math.radians(a)), 60.5 * math.sin(math.radians(a)), (167.15 if BIG else 116.15) + LIFT.get("lid", 0))
+        at = (60.5 * math.cos(math.radians(a)), 60.5 * math.sin(math.radians(a)), TOP - 0.65 + LIFT.get("lid", 0))
         for r, h, seg, up, mat in ((2.75, 3.0, 48, 1.5, steel), (1.45, 0.05, 6, 3.02, dark)):
             bpy.ops.mesh.primitive_cylinder_add(radius=r, depth=h, vertices=seg, location=(at[0], at[1], at[2] + up))
             bpy.context.object.data.materials.append(mat)

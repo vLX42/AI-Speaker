@@ -23,20 +23,20 @@
   "body_upper": {
    "valid": true,
    "solids": 1,
-   "volume_cm3": 137.8,
+   "volume_cm3": 144.4,
    "size_mm": [
-    149.3,
-    149.3,
-    41.6
+    149.4,
+    149.4,
+    45.6
    ]
   },
   "lid": {
    "valid": true,
    "solids": 1,
-   "volume_cm3": 50.6,
+   "volume_cm3": 50.5,
    "size_mm": [
-    137.7,
-    137.7,
+    137.5,
+    137.5,
     17.1
    ]
   },
@@ -87,10 +87,10 @@
   "speaker_floor": 28.0,
   "joint": 72.0,
   "pi_board_under": 81.0,
-  "mic_array_top": 109.6,
-  "lid_under": 113.6,
-  "top": 116.8,
-  "lid_seam": 108.6
+  "mic_array_top": 113.6,
+  "lid_under": 117.6,
+  "top": 120.8,
+  "lid_seam": 112.6
  },
  "overlaps_mm3": {},
  "clearance_mm": {
@@ -103,17 +103,24 @@
   "bracket's tabs to the board's edge": 0.8,
   "bracket to the lid": 0.49,
   "bracket to the upper body": 3.5,
-  "bracket to the hat's tallest part": 2.2,
+  "bracket to the hat's tallest part": 6.2,
   "button cap to the lid, all round": 0.25,
   "button cap: how far it can lift before its foot meets the lid": 0.85,
   "button cap's foot to the mic board under it": 2.0,
   "flex cable socket (2 mm tall assumed) to lid": 3.4,
-  "hat's tallest part to the mic board": 5.6,
+  "hat's tallest part to the mic board": 9.6,
   "lock ring to the lid, apart from where they press together": 0.7,
   "lock ring to the upper body": 3.4,
-  "lid's hooks to the upper body": 3.54,
-  "lid's hooks to the pi's tallest socket": 1.3,
-  "lock ring to the hat": 6.02,
+  "lid's hooks to the upper body": 3.48,
+  "lid's hooks to the pi's tallest socket": 5.3,
+  "seal groove: flat left outside it, and between it and the O-ring seats": [
+   0.76,
+   2.5
+  ],
+  "O-ring seat to the edge of the screw column under it": 0.9,
+  "O-ring round a joint screw: how much it is squeezed, percent": 25,
+  "lock ring to the pi's tallest socket": 5.8,
+  "lock ring to the hat": 7.23,
   "mic board to the pins on the posts (it rests on the O-rings, not on these)": 0.4,
   "O-ring: how much it is squeezed, percent": 22,
   "O-ring: how much it is stretched over its pin, percent": 8,
@@ -181,6 +188,6 @@
  ],
  "outside_mm": {
   "diameter": 150.0,
-  "height": 116.8
+  "height": 120.8
  }
 }

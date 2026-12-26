@@ -13,7 +13,7 @@ on this page are renders of the model, not photos.
 
 ## How it looks
 
-150 mm wide, 168 mm tall, black PLA with a clear ring over the 12 LEDs. The ring glows orange when
+150 mm wide, 172 mm tall, black PLA with a clear ring over the 12 LEDs. The ring glows orange when
 nobody is talking to it, and shows where it hears you from when you do. The button with the microphone on
 top is press to talk, for when you do not feel like saying its name.
 
@@ -35,7 +35,7 @@ The mic board hangs right under the lid, so each mic is a few millimetres from i
 
 ### Print files
 
-For the 108 mm speaker in the pictures: [`case/out_4inch/print/`](case/out_4inch/print/). There is also a smaller version, 117 mm tall,
+For the 108 mm speaker in the pictures: [`case/out_4inch/print/`](case/out_4inch/print/). There is also a smaller version, 121 mm tall,
 for a 2 inch speaker: [`case/out/print/`](case/out/print/). Each part already lies the way it prints. No supports.
 
 | File | Colour | What |
@@ -51,7 +51,7 @@ for a 2 inch speaker: [`case/out/print/`](case/out/print/). Each part already li
 | [`light_ring.stl`](case/out_4inch/print/light_ring.stl) | clear | The ring over the LEDs |
 
 For CAD there is a [STEP file](case/out_4inch/jarvis_case.step) with everything assembled. Sizes, print settings, screws and
-assembly order: [case/README.md](case/README.md).
+assembly order: [case/README.md](case/README.md). Make it airtight: one round of electrical tape gave mine about 3 dB more bass, measured.
 
 ## What it does
 

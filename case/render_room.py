@@ -4,6 +4,7 @@
 off ("all" in a preview: the twelve at once). room_lights.py adds them up with the colours the real LED code gives.
 Everything in the room is made here, nothing is downloaded.
 JARVIS_SPEAKER=4inch in front: the version for the 108 mm speaker, from out_4inch/."""
+import json
 import math
 import os
 import sys
@@ -18,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BIG = os.environ.get("JARVIS_SPEAKER") == "4inch"             # the taller body for the 108 mm speaker
 SRC = os.path.join(HERE, "out_4inch" if BIG else "out", "assembly")
 UP = 51.0 if BIG else 0.0          # mm: everything above the speaker's room sits this much higher
+TOP = json.load(open(os.path.join(os.path.dirname(SRC), "report.json")))["levels"]["top"]     # mm, the lid's top face
 MM = 0.001
 TURN = math.radians(-42)           # the speaker's front faces the camera: the niche points back right, the network plug back left
 WALL_Y = -0.190
@@ -221,7 +223,7 @@ for f in sorted(os.listdir(SRC)):
 STEEL, _, _ = new_mat("steel", (0.60, 0.60, 0.61), 0.28, 1.0)
 HOLE, _, _ = new_mat("hex hole", (0.01, 0.01, 0.01), 0.6)
 for a in (60, 180, 300):                                    # the lid's three screws, M3 socket heads
-    x, y, z = 60.5 * math.cos(math.radians(a)), 60.5 * math.sin(math.radians(a)), 116.15 + UP
+    x, y, z = 60.5 * math.cos(math.radians(a)), 60.5 * math.sin(math.radians(a)), TOP - 0.65
     for nm, r, h, seg, mat in (("screw", 2.75, 3.0, 48, STEEL), ("hex", 1.45, 0.05, 6, HOLE)):
         bpy.ops.mesh.primitive_cylinder_add(radius=r, depth=h, vertices=seg, location=(x, y, z + (1.5 if nm == "screw" else 3.02)))
         o = bpy.context.object
