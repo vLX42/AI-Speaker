@@ -65,8 +65,8 @@ assembly order: [case/README.md](case/README.md).
 - **Hears you over the music.** It gets a copy of what goes out over HDMI and subtracts that from what the mics hear.
   With the music louder than the voice it hears about 32 of 48 test calls (computer voices). Without it that was 11 of 24, and 1 of 9 over very loud music.
   When the sound was mostly music, two wake word models have to agree, so a song does not wake it so easily.
-- **Only listens to the room it is in.** A wake word much quieter than a real call (`--min-level`, -45 dBFS) is talk from further away and
-  is ignored. That would have stopped 9 of the 20 false wakes in my log and none of the 45 real calls.
+- **Only listens to the room it is in.** A wake word much quieter than a real call (`--min-level`, -52 dBFS) is talk from further away and
+  is ignored. It was -45, until that shut out quiet calls in the evening.
 - **Music.** The Pi is also a Spotify speaker (go-librespot) with HDMI out to a receiver. Jarvis
   finds playlists, albums, artists and songs, starts them, skips, pauses and sets the volume.
   It can also play on its own speaker, with an equaliser measured with its own mics.

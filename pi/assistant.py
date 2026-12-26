@@ -852,9 +852,9 @@ def parse_args(argv=None):
     p.add_argument("--without-mics", type=int, nargs="+", default=[], choices=range(1, 7), metavar="N",
                    help="mics that are broken: left out of the direction and the beam")
     p.add_argument("--gain-db", type=float, default=12.0, help="software gain on the uplink and wake word feed")
-    p.add_argument("--min-level", type=float, default=-45.0,
-                   help="quietest wake word that counts, in dBFS on --mic. Calls from all over the living room were -44 or "
-                        "louder, most talk further away in the house -46 to -58")
+    p.add_argument("--min-level", type=float, default=-52.0,
+                   help="quietest wake word that counts, in dBFS on --mic. Calls in the living room were -44 or louder by day, "
+                        "-48 to -50 in the evening; talk further away in the house -46 to -58, so the trained check has to tell those apart")
     p.add_argument("--cooldown", type=float, default=2.0, help="seconds to ignore after a wake word")
     p.add_argument("--no-beam", action="store_true", help="keep one mic during a session instead of the six-mic beam")
     p.add_argument("--no-echo-cancel", action="store_true")
