@@ -9,6 +9,7 @@ in the lid, with a microphone on it, stands on the board's push button: press to
 Pictures: `renders/` (front, back, section, exploded, top, under, lid_orings, bracket, bracket_under, lock), made with `render.py`.
 `renders/room.webp` is the living room picture: `render_room.py` renders the room once and the light of
 each of the 12 LEDs on its own, `room_lights.py` adds them up frame by frame with the colours `pi/leds.py` gives.
+`JARVIS_SPEAKER=4inch` in front of either render script takes the 108 mm version (`*_4inch.jpg`, and the living room).
 Print files: `out/print/*.stl`, nine of them, each already lying the way it prints. `out/jarvis_case.step` for CAD.
 
 ## Sizes, read off the photos

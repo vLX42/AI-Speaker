@@ -5,51 +5,52 @@ speaker firing down, all in a 3D printed case.
 
 ![Jarvis on a shelf, the ring going from idle to listening, thinking and speaking](case/renders/room.webp)
 
-A render, not a photo: the case is not printed yet. Nothing moves but the light, and the colours come from the
+A render, not a photo, but this is how the printed one looks. Nothing moves but the light, and the colours come from the
 same LED code that runs on the speaker ([pi/leds.py](pi/leds.py)): idle, listening, thinking, speaking, idle.
 
-**Where it stands:** the software runs on the Pi every day. The case is designed and the print files
-are here, but nothing is printed yet. Every picture on this page is a render of the model, not a photo.
+**Where it stands:** the software runs on the Pi every day, in the printed case with a 108 mm speaker. The pictures
+on this page are renders of the model, not photos.
 
-## How it is going to look
+## How it looks
 
-150 mm wide, 117 mm tall, black PLA with a clear ring over the 12 LEDs. The ring glows orange when
+150 mm wide, 168 mm tall, black PLA with a clear ring over the 12 LEDs. The ring glows orange when
 nobody is talking to it, and shows where it hears you from when you do. The button with the microphone on
 top is press to talk, for when you do not feel like saying its name.
 
 | From above | Back | Below |
 |---|---|---|
-| ![From above](case/renders/top.jpg) | ![Back](case/renders/back.jpg) | ![From below](case/renders/under.jpg) |
-| Six small holes in the lid, one over each mic. The round thing with the microphone is the button | Network, one HDMI and USB-C come out here | The speaker, screwed on from the outside, and the bass port |
+| ![From above](case/renders/top_4inch.jpg) | ![Back](case/renders/back_4inch.jpg) | ![From below](case/renders/under_4inch.jpg) |
+| Six small holes in the lid, one over each mic. The round thing with the microphone is the button | Network, one HDMI and USB-C come out here. The round hole is the bass port | The speaker, screwed on from the outside |
 
 ### Inside
 
-![Cut through the middle](case/renders/section.jpg)
+![Cut through the middle](case/renders/section_4inch.jpg)
 
 Two rooms. The speaker sits at the bottom and fires down at a cone that spreads the sound out
-between the four feet. Its back side is a closed 0.59 litre room with a tuned port (bass reflex).
+between the four feet. Its back side is a closed 1.2 litre room with a tuned port in the back (bass reflex).
 The Pi and the HAT sit in their own room above, with only a thin speaker wire going between the two.
 The mic board hangs right under the lid, so each mic is a few millimetres from its hole.
 
-![All the parts](case/renders/exploded.jpg)
+![All the parts](case/renders/exploded_4inch.jpg)
 
 ### Print files
 
-All in [`case/out/print/`](case/out/print/), each already lying the way it prints. No supports.
+For the 108 mm speaker in the pictures: [`case/out_4inch/print/`](case/out_4inch/print/). There is also a smaller version, 117 mm tall,
+for a 2 inch speaker: [`case/out/print/`](case/out/print/). Each part already lies the way it prints. No supports.
 
 | File | Colour | What |
 |---|---|---|
-| [`fit_test.stl`](case/out/print/fit_test.stl) | any | Print this first: checks the speaker's screw holes in ten minutes |
-| [`body_lower.stl`](case/out/print/body_lower.stl) | black | The speaker's room, with the bass port |
-| [`body_upper.stl`](case/out/print/body_upper.stl) | black | The room for the Pi and the HAT |
-| [`feet.stl`](case/out/print/feet.stl) | black | Four feet and the cone that spreads the sound |
-| [`lid.stl`](case/out/print/lid.stl) | black | The top, with the mic holes |
-| [`mic_bracket.stl`](case/out/print/mic_bracket.stl) | black | Holds the mic board up against the lid's O-rings |
-| [`lock_ring.stl`](case/out/print/lock_ring.stl) | black | Twists in under the lid and holds the bracket, no screws |
-| [`button.stl`](case/out/print/button.stl) | black | The press to talk button |
-| [`light_ring.stl`](case/out/print/light_ring.stl) | clear | The ring over the LEDs |
+| [`fit_test.stl`](case/out_4inch/print/fit_test.stl) | any | Print this first: checks the speaker's screw holes in ten minutes |
+| [`body_lower.stl`](case/out_4inch/print/body_lower.stl) | black | The speaker's room, with the bass port |
+| [`body_upper.stl`](case/out_4inch/print/body_upper.stl) | black | The room for the Pi and the HAT |
+| [`feet.stl`](case/out_4inch/print/feet.stl) | black | Four feet and the cone that spreads the sound |
+| [`lid.stl`](case/out_4inch/print/lid.stl) | black | The top, with the mic holes |
+| [`mic_bracket.stl`](case/out_4inch/print/mic_bracket.stl) | black | Holds the mic board up against the lid's O-rings |
+| [`lock_ring.stl`](case/out_4inch/print/lock_ring.stl) | black | Twists in under the lid and holds the bracket, no screws |
+| [`button.stl`](case/out_4inch/print/button.stl) | black | The press to talk button |
+| [`light_ring.stl`](case/out_4inch/print/light_ring.stl) | clear | The ring over the LEDs |
 
-For CAD there is a [STEP file](case/out/jarvis_case.step) with everything assembled. Sizes, print settings, screws and
+For CAD there is a [STEP file](case/out_4inch/jarvis_case.step) with everything assembled. Sizes, print settings, screws and
 assembly order: [case/README.md](case/README.md).
 
 ## What it does

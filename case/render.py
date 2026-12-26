@@ -8,8 +8,10 @@ JARVIS_SPEAKER=4inch in front: the version for the 108 mm speaker, from out_4inc
 import math
 import os
 import sys
+import types
 
 import bpy
+import numpy as np
 from mathutils import Vector
 
 args = sys.argv[sys.argv.index("--") + 1:]
@@ -39,9 +41,37 @@ def material(name, color, rough=0.5, metal=0.0, emit=None, strength=0.0, alpha=1
 
 
 BLACK = material("black pla", (0.02, 0.02, 0.023), 0.55)
-ORANGE = os.environ.get("JARVIS_GLOW") == "orange"            # the ring as it looks when idle
-LIT = (1.0, 0.16, 0.0) if ORANGE else (0.15, 0.55, 1.0)
-GLOW = material("clear pla lit", (0.35, 0.07, 0.0) if ORANGE else (0.75, 0.9, 1.0), 0.35, emit=LIT, strength=1.6 if ORANGE else 2.5)   # a dark base: the lamps wash a light one out
+LIT = (1.0, 0.16, 0.0)
+
+
+def glow():
+    """The clear ring with the twelve LEDs behind it, in the colours pi/leds.py gives them when nobody is talking to it."""
+    sys.modules.setdefault("spidev", types.ModuleType("spidev"))     # the LED code talks to the ring over SPI; not here
+    sys.path.insert(0, os.path.join(HERE, "..", "pi"))
+    import leds
+    n, half = 1024, 46.0                                             # a picture from above, 92 mm wide
+    y, x = np.meshgrid((np.arange(n) + 0.5) / n * 2 * half - half, (np.arange(n) + 0.5) / n * 2 * half - half, indexing="ij")
+    out = np.zeros((n, n, 4), np.float32)
+    out[..., 3] = 1
+    for i, rgb in enumerate(leds.ember(40.0)):
+        a = math.radians(i * 30)
+        turn = np.angle(np.exp(1j * (np.arctan2(y, x) - a)))
+        point = np.exp(-(((x - 41.3 * math.cos(a)) ** 2 + (y - 41.3 * math.sin(a)) ** 2) / 1.7 ** 2))
+        out[..., :3] += (0.42 * np.exp(-(turn / math.radians(12)) ** 2) + 7.0 * point)[..., None] * np.array(rgb, np.float32) / 255.0
+    img = bpy.data.images.new("leds", n, n, float_buffer=True, is_data=True)
+    img.pixels.foreach_set(out.ravel())
+    m = material("clear pla lit", (0.12, 0.11, 0.10), 0.35, emit=(1, 1, 1), strength=2.6)      # a dark base: the lamps wash a light one out
+    nt = m.node_tree
+    tc, mp, tex = (nt.nodes.new(k) for k in ("ShaderNodeTexCoord", "ShaderNodeMapping", "ShaderNodeTexImage"))
+    mp.inputs["Scale"].default_value, mp.inputs["Location"].default_value = (0.5 / half, 0.5 / half, 0), (0.5, 0.5, 0)
+    tex.image = img
+    nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
+    nt.links.new(mp.outputs[0], tex.inputs["Vector"])
+    nt.links.new(tex.outputs["Color"], nt.nodes["Principled BSDF"].inputs["Emission Color"])
+    return m
+
+
+GLOW = glow()
 CLOSE = VIEW in ("lid", "bracket", "bracket_under", "lock")
 ONLY = {"lock": ("lid", "mic_bracket", "lock_ring", "x_array", "x_mic_orings"), "lid": ("lid", "x_orings", "x_mic_orings"),
         "bracket": ("mic_bracket", "x_array", "x_leds", "x_orings", "x_mic_orings"),
@@ -49,7 +79,7 @@ ONLY = {"lock": ("lid", "mic_bracket", "lock_ring", "x_array", "x_mic_orings"), 
 MATS = {
     "light_ring": GLOW,
     "x_pi": material("pi", (0.02, 0.22, 0.08), 0.5), "x_hat": material("hat", (0.03, 0.26, 0.12), 0.5),
-    "x_array": material("array", (0.02, 0.3, 0.14), 0.5), "x_leds": material("led", (1, 1, 1), 0.3, emit=LIT if ORANGE else (0.2, 0.6, 1.0), strength=30),
+    "x_array": material("array", (0.02, 0.3, 0.14), 0.5), "x_leds": material("led", (1, 1, 1), 0.3, emit=LIT, strength=30),
     "x_standoffs": material("nylon", (0.85, 0.85, 0.8), 0.6), "x_speaker": material("speaker frame", (0.06, 0.06, 0.065), 0.35, 0.6),
     "x_basket": material("steel", (0.55, 0.56, 0.58), 0.3, 0.9),
     "x_orings": material("rubber", (0.5, 0.05, 0.03) if CLOSE else (0.015, 0.015, 0.015), 0.6),   # red in the close-ups, to tell them from the lid
@@ -63,6 +93,8 @@ LIFT = {}
 if VIEW == "exploded":
     LIFT = {"feet": 0, "x_speaker": 26, "x_basket": 26, "x_cone": 26, "body_lower": 62, "body_upper": 122, "x_pi": 160, "x_hat": 160,
             "x_standoffs": 160, "lock_ring": 164, "mic_bracket": 174, "x_array": 184, "x_leds": 184, "x_orings": 194, "x_mic_orings": 194, "lid": 204, "light_ring": 226, "button": 246}
+    if BIG:                                                  # the big speaker needs more room to be seen between the feet and the body
+        LIFT = {n: z if n == "feet" else z + (26 if n in ("x_speaker", "x_basket", "x_cone") else 46) for n, z in LIFT.items()}
 PLUG = material("plug", (0.75, 0.75, 0.78), 0.5)
 for n in ("x_plug_usbc", "x_plug_hdmi", "x_plug_net"):
     MATS[n] = PLUG
@@ -82,6 +114,17 @@ for f in sorted(os.listdir(SRC)):
         bpy.ops.object.shade_auto_smooth(angle=math.radians(35))
     except Exception:
         pass
+
+if VIEW in ("front", "back", "top", "exploded"):              # the lid's three screws, M3 socket heads
+    steel, dark = material("screw", (0.60, 0.60, 0.61), 0.28, 1.0), material("hex hole", (0.01, 0.01, 0.01), 0.6)
+    for a in (60, 180, 300):
+        at = (60.5 * math.cos(math.radians(a)), 60.5 * math.sin(math.radians(a)), (167.15 if BIG else 116.15) + LIFT.get("lid", 0))
+        for r, h, seg, up, mat in ((2.75, 3.0, 48, 1.5, steel), (1.45, 0.05, 6, 3.02, dark)):
+            bpy.ops.mesh.primitive_cylinder_add(radius=r, depth=h, vertices=seg, location=(at[0], at[1], at[2] + up))
+            bpy.context.object.data.materials.append(mat)
+            if mat is steel:
+                bv = bpy.context.object.modifiers.new("bevel", "BEVEL")
+                bv.width, bv.segments = 0.35, 3
 
 # table, light, camera
 bpy.ops.mesh.primitive_plane_add(size=6000, location=(0, 0, 0 if VIEW not in ("under", "lid", "bracket_under", "lock") else -400))
@@ -120,7 +163,7 @@ cd = bpy.data.cameras.new("c")
 cd.lens, cd.clip_start, cd.clip_end = CAM[2], 10, 20000
 cam = bpy.data.objects.new("c", cd)
 if BIG:                                                      # 51 mm taller: aim higher, stand further back
-    CAM = (tuple(1.2 * c for c in CAM[0]), (CAM[1][0], CAM[1][1], CAM[1][2] + 26), CAM[2])
+    CAM = (tuple(1.2 * c for c in CAM[0]), (CAM[1][0], CAM[1][1], CAM[1][2] + (40 if VIEW == "exploded" else 26)), CAM[2])
 cam.location = CAM[0]
 cam.rotation_euler = (Vector(CAM[1]) - Vector(CAM[0])).to_track_quat("-Z", "Y").to_euler()
 scene.collection.objects.link(cam)

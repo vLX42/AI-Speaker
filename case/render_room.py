@@ -2,7 +2,8 @@
     /Applications/Blender.app/Contents/MacOS/Blender -b -P render_room.py -- <folder> <size %> <samples> <preview|final>
 "static" is the room with the ring dark. "led00" .. "led11" are the light of one LED each, white, everything else
 off ("all" in a preview: the twelve at once). room_lights.py adds them up with the colours the real LED code gives.
-Everything in the room is made here, nothing is downloaded."""
+Everything in the room is made here, nothing is downloaded.
+JARVIS_SPEAKER=4inch in front: the version for the 108 mm speaker, from out_4inch/."""
 import math
 import os
 import sys
@@ -14,7 +15,9 @@ from mathutils import Vector
 args = sys.argv[sys.argv.index("--") + 1:]
 OUT, PCT, SAMPLES, MODE = args[0], int(args[1]), int(args[2]), args[3]
 HERE = os.path.dirname(os.path.abspath(__file__))
-SRC = os.path.join(HERE, "out", "assembly")
+BIG = os.environ.get("JARVIS_SPEAKER") == "4inch"             # the taller body for the 108 mm speaker
+SRC = os.path.join(HERE, "out_4inch" if BIG else "out", "assembly")
+UP = 51.0 if BIG else 0.0          # mm: everything above the speaker's room sits this much higher
 MM = 0.001
 TURN = math.radians(-42)           # the speaker's front faces the camera: the niche points back right, the network plug back left
 WALL_Y = -0.190
@@ -137,10 +140,10 @@ def empty(name, loc=(0, 0, 0), rot=(0, 0, 0), scale=1.0):
 # ---------------------------------------------------------------- the speaker
 def pla():
     """Black PLA as it comes off the printer: satin, faint bands along the layers, a fine grain on the face that lay on the bed."""
-    m, nt, b = new_mat("black pla", (0.012, 0.012, 0.014), 0.42)
+    m, nt, b = new_mat("black pla", (0.022, 0.022, 0.024), 0.42)
     tc = node(nt, "ShaderNodeTexCoord")
     bands = noise(nt, tc.outputs["Object"], 1.0, 2.0, 0.5, mapping=(0.006, 0.006, 0.75))
-    grain = noise(nt, tc.outputs["Object"], 2.2, 3.0, 0.6)
+    grain = noise(nt, tc.outputs["Object"], 1.3, 3.0, 0.75)              # the printer's textured plate, as on the real lid
     nz = node(nt, "ShaderNodeSeparateXYZ")
     nt.links.new(tc.outputs["Normal"], nz.inputs[0])
     flat = node(nt, "ShaderNodeMapRange")
@@ -151,13 +154,15 @@ def pla():
     nt.links.new(bands.outputs[0], mix.inputs[2])
     nt.links.new(grain.outputs[0], mix.inputs[3])
     bump(nt, b, mix.outputs[0], 0.22, 0.00025)
+    nt.links.new(math_node(nt, "ADD", math_node(nt, "MULTIPLY", flat.outputs[0], 0.6), 0.22), nt.nodes["Bump"].inputs["Strength"])
     nt.links.new(math_node(nt, "ADD", math_node(nt, "MULTIPLY", mix.outputs[0], 0.16), 0.34), b.inputs["Roughness"])
     return m
 
 
 def ring_mat():
-    """The clear ring. Its light is one LED's share: a soft spot round the direction in `aim`, or the whole ring."""
-    m, nt, b = new_mat("clear pla", (0.42, 0.42, 0.42), 0.32)
+    """The clear ring. Its light is one LED's share: the LED itself, a bright point seen through the plastic, and a soft
+    glow round it in the direction in `aim`. Or the whole ring at once."""
+    m, nt, b = new_mat("clear pla", (0.42, 0.40, 0.38), 0.32)
     b.inputs["Coat Weight"].default_value = 0.3
     tc = node(nt, "ShaderNodeTexCoord")
     flat = node(nt, "ShaderNodeVectorMath", operation="MULTIPLY")
@@ -170,7 +175,18 @@ def ring_mat():
     nt.links.new(nrm.outputs[0], dot.inputs[0])
     nt.links.new(aim.outputs[0], dot.inputs[1])
     ang = math_node(nt, "ARCCOSINE", math_node(nt, "MINIMUM", dot.outputs["Value"], 1.0))
-    spot = math_node(nt, "EXPONENT", math_node(nt, "MULTIPLY", math_node(nt, "POWER", math_node(nt, "DIVIDE", ang, math.radians(17)), 2.0), -1.0))
+    spot = math_node(nt, "EXPONENT", math_node(nt, "MULTIPLY", math_node(nt, "POWER", math_node(nt, "DIVIDE", ang, math.radians(12)), 2.0), -1.0))
+    where = node(nt, "ShaderNodeVectorMath", operation="SCALE")
+    where.inputs["Scale"].default_value = 41.3                                             # mm from the middle to the LEDs
+    nt.links.new(aim.outputs[0], where.inputs[0])
+    off = node(nt, "ShaderNodeVectorMath", operation="DISTANCE")
+    nt.links.new(flat.outputs[0], off.inputs[0])
+    nt.links.new(where.outputs[0], off.inputs[1])
+    point = math_node(nt, "EXPONENT", math_node(nt, "MULTIPLY", math_node(nt, "POWER", math_node(nt, "DIVIDE", off.outputs["Value"], 1.7), 2.0), -1.0))
+    spot = math_node(nt, "ADD", math_node(nt, "MULTIPLY", spot, 0.28), math_node(nt, "MULTIPLY", point, 7.0))
+    far = node(nt, "ShaderNodeVectorMath", operation="LENGTH")                             # the lines the nozzle left, round and round
+    nt.links.new(flat.outputs[0], far.inputs[0])
+    bump(nt, b, math_node(nt, "SINE", math_node(nt, "MULTIPLY", far.outputs["Value"], 2 * math.pi / 0.8)), 0.35, 0.0001)
     whole = node(nt, "ShaderNodeValue")
     power = node(nt, "ShaderNodeValue")
     nt.links.new(math_node(nt, "MULTIPLY", math_node(nt, "MAXIMUM", spot, whole.outputs[0]), power.outputs[0]), b.inputs["Emission Strength"])
@@ -200,6 +216,21 @@ for f in sorted(os.listdir(SRC)):
         bv = o.modifiers.new("bevel", "BEVEL")
         bv.width, bv.segments = 1.4, 3
     o.parent = root
+
+
+STEEL, _, _ = new_mat("steel", (0.60, 0.60, 0.61), 0.28, 1.0)
+HOLE, _, _ = new_mat("hex hole", (0.01, 0.01, 0.01), 0.6)
+for a in (60, 180, 300):                                    # the lid's three screws, M3 socket heads
+    x, y, z = 60.5 * math.cos(math.radians(a)), 60.5 * math.sin(math.radians(a)), 116.15 + UP
+    for nm, r, h, seg, mat in (("screw", 2.75, 3.0, 48, STEEL), ("hex", 1.45, 0.05, 6, HOLE)):
+        bpy.ops.mesh.primitive_cylinder_add(radius=r, depth=h, vertices=seg, location=(x, y, z + (1.5 if nm == "screw" else 3.02)))
+        o = bpy.context.object
+        o.name = f"{nm} {a}"
+        o.data.materials.append(mat)
+        if nm == "screw":
+            bv = o.modifiers.new("bevel", "BEVEL")
+            bv.width, bv.segments = 0.35, 3
+        o.parent = root
 
 
 def S(x, y, z):
@@ -316,11 +347,11 @@ def cable(name, start, heading, radius, mat, on_shelf, relief=5.0):
 
 c, s = math.cos(TURN), math.sin(TURN)
 BACK, SIDE = (s, -c, 0), (c, s, 0)                                # where the niche and the network funnel point, in the room
-cable("usb-c", S(-21.3, -58.0, 84.1), BACK, 2.0, braid_mat("braid sand", (0.50, 0.44, 0.34), (0.12, 0.11, 0.10)),
+cable("usb-c", S(-21.3, -58.0, 84.1 + UP), BACK, 2.0, braid_mat("braid sand", (0.50, 0.44, 0.34), (0.12, 0.11, 0.10)),
       [(-126, -128), (-170, -160), (-255, -166), (-460, -166)], relief=3.6)                           # these two go behind the books
-cable("hdmi", S(-6.5, -62.0, 83.9), BACK, 3.3, braid_mat("braid charcoal", (0.045, 0.045, 0.05), (0.30, 0.30, 0.32)),
+cable("hdmi", S(-6.5, -62.0, 83.9 + UP), BACK, 3.3, braid_mat("braid charcoal", (0.045, 0.045, 0.05), (0.30, 0.30, 0.32)),
       [(-98, -150), (-135, -178), (-235, -182), (-460, -182)], relief=5.0)
-cable("network", S(92.5, 17.7, 88.6), SIDE, 2.8, braid_mat("braid rust", (0.42, 0.10, 0.035), (0.08, 0.05, 0.04)),
+cable("network", S(92.5, 17.7, 88.6 + UP), SIDE, 2.8, braid_mat("braid rust", (0.42, 0.10, 0.035), (0.08, 0.05, 0.04)),
       [(178, -122), (235, -132), (320, -134), (450, -130), (760, -132)], relief=5.5)                  # this one runs off along the wall
 
 
@@ -423,7 +454,7 @@ def light(name, kind, loc, energy, color, size, aim=None):
 
 
 LAMP = light("lamp", "POINT", (-0.52, 0.42, 0.56), 26.0, (1.0, 0.62, 0.33), 0.07)                # a table lamp, out of the picture
-WINDOW = light("window", "AREA", (0.9, 1.1, 0.75), 16.0, (0.62, 0.76, 1.0), 1.2, aim=(0, 0, 0.05))     # dusk through a window
+WINDOW = light("window", "AREA", (0.9, 1.1, 0.75), 26.0, (0.62, 0.76, 1.0), 1.2, aim=(0, 0, 0.05))     # dusk through a window
 world = bpy.data.worlds.new("w")
 world.use_nodes = True
 wn = world.node_tree
@@ -442,10 +473,12 @@ cd = bpy.data.cameras.new("c")
 cd.lens, cd.sensor_width, cd.clip_start, cd.clip_end = 55, 36, 0.05, 50
 cam = bpy.data.objects.new("c", cd)
 CAM, LOOK = Vector((0.26, 0.87, 0.42)), Vector((0.02, -0.02, 0.07))
+if BIG:                                                      # aim higher, stand a little further back
+    CAM, LOOK = Vector((0.28, 0.95, 0.47)), Vector((0.02, -0.02, 0.092))
 cam.location = CAM
 cam.rotation_euler = (LOOK - CAM).to_track_quat("-Z", "Y").to_euler()
 cd.dof.use_dof, cd.dof.aperture_fstop = True, 9.0
-cd.dof.focus_distance = (Vector((0.03, 0.05, 0.085)) - CAM).length
+cd.dof.focus_distance = (Vector((0.03, 0.05, 0.085 + UP * MM)) - CAM).length
 scene.collection.objects.link(cam)
 scene.camera = cam
 
@@ -470,7 +503,7 @@ scene.render.image_settings.color_depth = "16"
 
 def shoot(tag, room, led=None):
     """room: the room's own lights on, ring dark. led: a direction in degrees for one LED, or "all"."""
-    LAMP.energy, WINDOW.energy = (26.0, 16.0) if room else (0.0, 0.0)
+    LAMP.energy, WINDOW.energy = (26.0, 26.0) if room else (0.0, 0.0)
     bg.inputs[1].default_value = WORLD if room else 0.0
     POWER.default_value = 0.0 if led is None else 30.0
     WHOLE.default_value = 1.0 if led == "all" else 0.0
