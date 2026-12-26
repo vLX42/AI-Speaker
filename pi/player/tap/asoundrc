@@ -1,0 +1,17 @@
+# "music": the HDMI output, with a copy of what is played for Jarvis (jarvis_tap.c). Add this to ~/.asoundrc.
+pcm.music {
+    type plug
+    slave.pcm "music_tap"
+}
+pcm.music_tap {
+    type ladspa
+    slave.pcm "plughw:CARD=b1,DEV=0"
+    path "/home/pi/jarvis/player/tap"
+    channels 2
+    playback_plugins [ {
+        label jarvis_tap
+        policy none
+        input.bindings { 0 "in left" 1 "in right" }
+        output.bindings { 0 "out left" 1 "out right" }
+    } ]
+}

@@ -6,17 +6,22 @@ plugged into are read from that bridge's own settings, ~/jarvis/player/receiver-
 (RECEIVER and INPUT), so there is nothing new to set up.
 
 After music or radio starts, check() says whether the receiver is on and on the
-Pi's input. When it is not, the model asks the user before switching. The TV is
-switched off through the receiver's "control TV over HDMI" command; the receiver
-gives no answer to that one, so whether the TV obeyed is not known here.
+Pi's input. When it is not, the model asks the user before switching. An LG TV
+that is paired (tv.py) is switched off over the network. Otherwise it goes through
+the receiver's "control TV over HDMI" command; that one gives no answer, and on a
+Pioneer VSX-933 it does nothing.
 """
 import os
 import socket
 import struct
+import threading
 import time
+
+from tv import Tv
 
 SETTINGS = "~/jarvis/player/receiver-volume.env"
 PORT = 60128
+TV_INPUT = "12"
 
 # input codes as the receiver reports them (SLI); the names are the ones printed on most models
 INPUTS = {"00": "STB/DVR", "01": "CBL/SAT", "02": "GAME", "03": "AUX", "04": "GAME2", "05": "PC", "10": "BD/DVD",
@@ -31,9 +36,15 @@ DECLARATIONS = [
     },
     {
         "name": "tv_off",
-        "description": "Switch the TV off through the receiver (HDMI control). The sound keeps playing. Call it only "
-                       "after the user said yes or asked for it. The TV does not confirm, so say you have asked it to "
-                       "switch off, not that it is off.",
+        "description": "Switch the TV off. Call it only after the user said yes or asked for it. Say it is off only "
+                       "when the result says off is true.",
+    },
+    {
+        "name": "tv_on",
+        "description": "Switch the TV on and the receiver to the TV's sound, and open an app on the TV when the user names "
+                       "one (YouTube, Jellyfin, Live TV, DR ...). Pauses the music by itself. Takes up to 15 seconds.",
+        "parameters": {"type": "OBJECT", "properties": {"app": {"type": "STRING", "description": "the app to open, only "
+                       "when the user named one"}}},
     },
     {
         "name": "receiver_state",
@@ -80,6 +91,7 @@ class Receiver:
         self.host = host or env.get("RECEIVER") or ""
         self.port = port
         self.music_input = (music_input or env.get("INPUT") or "").upper()
+        self.pause_music = None                            # set by the assistant when there is a music player
         self.was_elsewhere = False                         # the receiver was in use for something else when music started
 
     @property
@@ -139,14 +151,45 @@ class Receiver:
         self.was_elsewhere = False
         return out
 
+    def tv_on(self, app=None):
+        tv = Tv()
+        if not tv.ready:
+            return {"on": False, "error": "no TV is paired"}
+        if self.pause_music:
+            self.pause_music()
+        result = tv.on(app)
+        if not self.state().get("on"):                     # often the TV has switched it on already
+            self.talk("PWR01", wait=0.3)
+            time.sleep(2.0)
+        self.talk("SLI" + TV_INPUT, wait=0.3)
+        return {**result, "receiver": self.state()}
+
+    def stay_on(self):
+        """A TV that goes off takes the receiver with it over HDMI. The music was on, so turn that back on."""
+        for _ in range(6):
+            time.sleep(1.5)
+            try:
+                if self.state().get("on") is False:
+                    self.receiver_to_music()
+                    return
+            except OSError:
+                pass                                       # it can be off the network for a moment
+
     def tv_off(self):
+        tv = Tv()
+        if tv.ready:
+            music = self.state().get("on_music_input")
+            result = tv.off()
+            if music and result.get("off"):
+                threading.Thread(target=self.stay_on, daemon=True).start()
+            return result
         self.talk("CTVPWROFF", wait=0.3)
         return {"sent": True, "note": "the receiver passed the off command to the TV; the TV does not confirm"}
 
     def call(self, name, args):
         """Run one tool by name. Never raises: the model gets the error as text."""
         try:
-            return {"receiver_to_music": self.receiver_to_music, "tv_off": self.tv_off,
+            return {"receiver_to_music": self.receiver_to_music, "tv_off": self.tv_off, "tv_on": self.tv_on,
                     "receiver_state": self.state}[name](**args)
         except Exception as e:
             return {"error": f"{type(e).__name__}: {e}"}

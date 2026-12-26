@@ -58,8 +58,15 @@ assembly order: [case/README.md](case/README.md).
   leaves the house until it hears that.
 - **Then a live voice session in the cloud** (Gemini Live, the `gemini-live-1` model). Mic audio up, spoken Danish answers down.
   You can interrupt it. The session closes after a few seconds of silence.
+- **Does what it is told and keeps quiet.** Ask for a song, a timer or more volume and it just does it, and the music comes
+  straight back up. It only speaks when you asked something, when it is in doubt, or when something went wrong.
 - **Uses all six mics**, or the ones that still work. It finds the direction of the voice, points a beam that way and lights the
   LED ring towards you. Echo cancelling runs against the HAT's own playback loopback.
+- **Hears you over the music.** It gets a copy of what goes out over HDMI and subtracts that from what the mics hear.
+  With the music louder than the voice it hears about 32 of 48 test calls (computer voices). Without it that was 11 of 24, and 1 of 9 over very loud music.
+  When the sound was mostly music, two wake word models have to agree, so a song does not wake it so easily.
+- **Only listens to the room it is in.** A wake word much quieter than a real call (`--min-level`, -40 dBFS) is talk from further away and
+  is ignored. That would have stopped 9 of the 20 false wakes in my log and none of the 45 real calls.
 - **Music.** The Pi is also a Spotify speaker (go-librespot) with HDMI out to a receiver. Jarvis
   finds playlists, albums, artists and songs, starts them, skips, pauses and sets the volume.
   It can also play on its own speaker, with an equaliser measured with its own mics.
@@ -107,7 +114,7 @@ assembly order: [case/README.md](case/README.md).
    so I made a fork that works on 6.18: [vLX42/seeed-voicecard, branch v6.18](https://github.com/vLX42/seeed-voicecard/tree/v6.18).
 2. Copy `pi/` to `~/jarvis` on the Pi and make a venv there with `numpy`, `soxr`, `livekit`,
    `pyopen-wakeword`, `google-genai` and `spidev`.
-3. Put your Gemini API key in `~/jarvis/.env` as `GEMINI_API_KEY=...`. That costs money per
+3. Put your Gemini API key in `~/jarvis/.env` as `GEMINI_API_KEY=...`, or use the settings page below. That costs money per
    conversation. For me it was about 2.70 DKK for a day with 22 requests,
    on the voice model before this one. `gemini-live-1` needs a paid key.
 4. Start it: `~/jarvis/venv/bin/python ~/jarvis/assistant.py --voice Charon --language da-DK --web-search`
@@ -137,6 +144,14 @@ Optional extras:
   copy `eq/asoundrc` to `~/.asoundrc`, set `audio_device: "speaker"` and `external_volume: false` in `player/config.yml`, and
   add `--output speaker` to `jarvis.service`. `eq/eq.txt` is for my speaker. For yours, stop Jarvis and the music, run
   `eq/sweep.py out.npz speaker` (it plays loud tones) and then `eq/response.py out.npz`.
+- **Settings page:** put `pi/player/jarvis-setup.service` in `~/.config/systemd/user/`, run
+  `systemctl --user enable --now jarvis-setup` and open `http://<pi>:8080`. You choose a password the first time. It sets
+  everything in `.env`, has test buttons for Spotify, Jellyfin and the voice, and never shows a saved key again.
+- **Hearing you over HDMI music:** build `~/jarvis/player/tap/jarvis_tap.c` (the command is at the top of it), add
+  `tap/asoundrc` to `~/.asoundrc` and set `audio_device: "music"` in `player/config.yml`. It does not help against the TV's sound.
+- **A bouncing logo on the TV:** the Pi's HDMI picture is a login text that never moves, which is bad for an OLED.
+  `sudo bash ~/jarvis/black-screen.sh` takes it away. Put `pi/player/jarvis-screen.service` in `~/.config/systemd/user/`, run
+  `systemctl --user enable --now jarvis-screen`, and a Jarvis logo bounces round like on an old DVD player.
 - **A broken mic:** `--without-mics 6` leaves mic 6 out.
 - Radio needs a player program on the Pi: `sudo apt install ffmpeg` (or mpv).
 - nemlig.com needs one login on the Pi: `bash ~/jarvis/nemlig_login.sh`. Your password is not saved, only the login
@@ -144,6 +159,12 @@ Optional extras:
 - New films and series need two more lines in `~/jarvis/.env`: `JELLYFIN_URL=http://<server>:8096` and
   `JELLYFIN_API_KEY=...` (made in Jellyfin under Dashboard, API Keys).
 - The receiver part reads the address from `~/jarvis/player/receiver-volume.env`, the same file the volume bridge uses.
+  `START` there is the volume a new Spotify session begins at and `MAX` is the loudest it can go (94 and 124 are -35 and -20 dB on mine).
+- `--output voice` gives Jarvis's voice its own tuning, `pi/player/eq/voice/`: 7 dB louder here than with the music tuning, together
+  with the amplifier at 31. Put a copy of `jarvis_eq.so` in that folder too.
+- Turning an LG TV on and off, and opening apps on it: run `~/jarvis/venv/bin/python ~/jarvis/tv.py pair` once and say yes on the TV. It is found by its own id,
+  so it may change address. Turning it on needs "Turn on via Wi-Fi" in the TV's settings. The TV takes the receiver down with it,
+  so if that was on the music input it is turned back on. Other TVs get the receiver's HDMI command, which my Pioneer ignores.
 - Leave parts out with `--skip`, for example `--skip radio receiver`.
 
 ## Not verified
@@ -154,7 +175,9 @@ Optional extras:
   Print `fit_test.stl` first, it takes ten minutes.
 - It is built for my living room: one Pi, Danish, a Pioneer receiver. Expect to change things.
 - Everything runs on the Pi with the real voice model, but the newest parts were tested with typed questions and a
-  computer voice, with the sound going to a file. Not tried yet: switching the real receiver, and a
-  real Jellyfin server. Whether the TV obeys the receiver's off command is unknown.
-- Known misses: it sometimes shortens a long playlist name and picks the wrong one, and it can answer what something
+  computer voice, with the sound going to a file. Not tried yet: a real
+  Jellyfin server. The LG TV going off, coming on and opening apps works on the real one.
+- The play and skip buttons on the receiver's remote do not control Spotify. The receiver tells the network nothing about them, and
+  nothing came over HDMI either, with its HDMI CEC setting on.
+- Known misses: it sometimes sets the same timer twice or answers a command with a short "it's done" anyway, it sometimes shortens a long playlist name and picks the wrong one, and it can answer what something
   costs without looking it up.

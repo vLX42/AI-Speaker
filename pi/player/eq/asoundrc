@@ -11,3 +11,15 @@ pcm.speaker_eq {
     path "/home/pi/jarvis/player/eq"
     playback_plugins [ { label jarvis_eq } ]
 }
+# "voice": the same speaker with the tuning for Jarvis's voice. The folder holds a copy of jarvis_eq.so and its own eq.txt.
+pcm.voice {
+    type plug
+    slave { pcm "voice_eq" channels 2 rate 48000 }
+    ttable { 0.0 0.5  0.1 0.5  1.0 0.5  1.1 0.5 }
+}
+pcm.voice_eq {
+    type ladspa
+    slave.pcm "plug:dmixer"
+    path "/home/pi/jarvis/player/eq/voice"
+    playback_plugins [ { label jarvis_eq } ]
+}

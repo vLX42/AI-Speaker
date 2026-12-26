@@ -5,7 +5,7 @@ Runs as the normal user (groups spi + gpio), no sudo:
     python3 ~/src/leds.py demo               # cycles through the animations below
     python3 ~/src/leds.py comet              # a dot with a fading tail, colour drifts
     python3 ~/src/leds.py aurora             # slow waves of green, cyan and violet
-    python3 ~/src/leds.py ember              # slow waves in shades of orange (the assistant's idle look)
+    python3 ~/src/leds.py ember              # an orange glow that slowly turns, with one red light (the assistant's idle look)
     python3 ~/src/leds.py spinbow            # rotating rainbow
     python3 ~/src/leds.py breathe 0 80 255   # whole ring pulsing in one colour (R G B)
     python3 ~/src/leds.py rainbow            # still rainbow, stays on
@@ -98,14 +98,17 @@ def aurora(t):
 
 
 def ember(t):
-    """Slow waves in warm shades of orange, from ember red to deep orange, like a glowing fire."""
+    """A glowing orange ring that slowly turns, with one redder light wandering round it at its own pace."""
+    red = t / 26.0 * NUM_LEDS                              # once round in 26 s
     px = []
     for i in range(NUM_LEDS):
-        a = 2 * math.pi * i / NUM_LEDS
-        wave = 0.5 + 0.5 * math.sin(a * 2 + t * 0.9) * math.sin(a - t * 0.37)
-        # ember red .. deep orange. No higher than hue 0.05: above that these LEDs' strong green makes it look yellow
-        hue = 0.032 + 0.014 * math.sin(a + t * 0.23) + 0.004 * math.sin(t * 0.11)
-        px.append(hsv(hue, 1.0, 0.25 + 0.75 * wave))
+        a = 2 * math.pi * (i / NUM_LEDS - t / 16.0)        # the glow itself goes round in 16 s
+        wave = 0.5 + 0.5 * math.cos(a)
+        # deep orange. No higher than hue 0.05: above that these LEDs' strong green makes it look yellow
+        hue = 0.034 + 0.010 * wave
+        d = abs((i - red + NUM_LEDS / 2) % NUM_LEDS - NUM_LEDS / 2)
+        near = math.exp(-(d / 1.1) ** 2)
+        px.append(hsv(hue * (1 - near), 1.0, max(0.42 + 0.50 * wave, near)))
     return px
 
 
@@ -135,7 +138,7 @@ def demo(t, each=12.0, fade=1.5):
 class Ring(threading.Thread):
     """The ring as the assistant's status light.
 
-    idle: dim shades of orange, slowly moving.
+    idle: a dim orange glow that slowly turns, with one redder light going round at its own pace.
     listening: light runs in from the far side and gathers into an arc pointing at the person, white-hot
         in the middle with coloured flanks; it widens with their voice while waves in the opposite
         colours flow round the ring into it. All colours drift slowly through the spectrum.

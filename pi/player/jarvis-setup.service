@@ -1,0 +1,10 @@
+[Unit]
+Description=Jarvis settings page on port 8080
+
+[Service]
+ExecStart=/usr/bin/python3 %h/jarvis/setup_page.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

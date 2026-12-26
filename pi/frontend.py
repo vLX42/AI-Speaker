@@ -8,6 +8,7 @@ here works at 16 kHz mono blocks of 80 ms:
 Channels 7-8 are the HAT's own playback loopback, sampled by the same ADC clock as
 the mics, which makes them an exact reference for the echo canceller.
 """
+import collections
 import os
 import queue
 import subprocess
@@ -21,6 +22,7 @@ from livekit import rtc
 from pyopen_wakeword import Model, OpenWakeWord, OpenWakeWordFeatures
 
 from doa import Beam
+from music import Music, Subtract
 
 RATE = 16000
 CARD_RATE = 48000
@@ -117,8 +119,19 @@ class FrontEnd:
         self.gain = 10 ** (gain_db / 20)
         self.beam = Beam(mic, without)
         self.aec = EchoCanceller() if echo_cancel else None
+        self.music, self.subtract = Music(CHUNK, log=log) if echo_cancel else None, Subtract()
+        self.levels = collections.deque(maxlen=25)         # 2 s of: how loud before and after the music was taken out
         self.down = soxr.ResampleStream(CARD_RATE, RATE, CHANNELS, dtype="float32", quality="HQ")
         self.pending = np.zeros((0, CHANNELS), np.float32)
+
+    @property
+    def over_music(self):
+        """Was the loudest half second of the last two mostly music? Then taking the music out made it a lot quieter: by 5
+        to 15 dB when a song sounded like the wake word, and by 0 to 1 dB when a person called over the music."""
+        half = np.ones(6)
+        before, after = (np.convolve(x, half, "valid") if len(x) > 5 else np.ones(1) for x in np.array(self.levels).reshape(-1, 2).T)
+        i = int(np.argmax(after))
+        return bool(before[i] > 2 * after[i])              # 3 dB
 
     def steer(self, azimuth):
         self.beam.steer(azimuth)
@@ -133,7 +146,14 @@ class FrontEnd:
         while len(self.pending) >= CHUNK:
             block, self.pending = self.pending[:CHUNK], self.pending[CHUNK:]
             mics, ref = block[:, :6], block[:, 6:].mean(axis=1)
-            y = to_int16(self.beam.process(mics))
+            y = self.beam.process(mics).astype(np.float32)
+            if self.music:
+                playing = self.music.next(y)
+                before = float((y ** 2).mean())
+                if playing is not None:
+                    y = self.subtract.process(y, playing)
+                self.levels.append((before, float((y ** 2).mean()) if playing is not None else before))
+            y = to_int16(y)
             if self.aec:
                 y = self.aec.process(y, to_int16(ref))
             up = np.clip(y.astype(np.float32) * self.gain, -32768, 32767).astype("<i2")
@@ -143,7 +163,14 @@ class FrontEnd:
 
 class WakeWord:
     """One or more wake word models on the same features. A model is a built-in name or the path to an openWakeWord
-    .tflite, with its own threshold after a colon if it needs another one: "hey_jarvis", "~/jarvis/wake/jarvis_v1.tflite:0.7"."""
+    .tflite, with its own threshold after a colon if it needs another one: "hey_jarvis", "~/jarvis/wake/jarvis_v1.tflite:0.7".
+
+    With several models, one that is past its threshold but not SURE needs a hint of the word from another one within
+    the last second. Singing scored 0.40 and 0.42 on hey_jarvis, and so do real calls with music on. In 14 minutes of
+    radio the other two gave that hint 0.5 % of the time. With over_music, when the sound was mostly music, every model
+    needs one, however sure it is: a song scored 0.99 on jarvis_v1."""
+
+    SURE, HINT = 0.5, 0.02
 
     def __init__(self, models=("hey_jarvis",), threshold=0.5):
         self.models = []                                   # name, threshold, detector
@@ -161,9 +188,10 @@ class WakeWord:
         if not self.models:
             raise SystemExit("no wake word model")
         self.features = OpenWakeWordFeatures.from_builtin()
+        self.recent = collections.deque(maxlen=round(RATE / CHUNK))   # the last second of scores
         self.score(bytes(CHUNK * 2))          # the feature model starts with 8 s of silence to chew through
 
-    def score(self, pcm):
+    def score(self, pcm, over_music=False):
         """16 kHz mono int16 bytes in; out comes (score, name, threshold) of the model that is closest to triggering,
         or furthest past it."""
         best = {name: 0.0 for name, _, _ in self.models}
@@ -171,4 +199,16 @@ class WakeWord:
             for name, _, oww in self.models:
                 for prob in oww.process_streaming(emb):
                     best[name] = max(best[name], float(prob))
-        return max(((best[name], name, need) for name, need, _ in self.models), key=lambda s: s[0] - s[2])
+        self.recent.append(best)
+        out = []
+        for name, need, _ in self.models:
+            score = best[name]
+            if len(self.models) > 1 and (over_music or need < self.SURE):
+                score = max(r[name] for r in self.recent)  # the hint may come a moment after the word itself
+                if max(r[n] for r in self.recent for n in r if n != name) < self.HINT:
+                    need = 1.0 if over_music else self.SURE
+            out.append((score, name, need))
+        top = max(out, key=lambda s: s[0] - s[2])
+        if top[0] > top[2]:
+            self.recent.clear()                            # or the same word would count again
+        return top

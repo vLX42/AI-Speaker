@@ -1,0 +1,12 @@
+[Unit]
+Description=Bouncing Jarvis logo on the HDMI screen
+
+[Service]
+ExecStart=%h/jarvis/venv/bin/python %h/jarvis/player/screen/bounce.py
+Environment=OPENBLAS_NUM_THREADS=1
+Nice=10
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

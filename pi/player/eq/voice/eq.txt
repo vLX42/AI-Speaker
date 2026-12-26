@@ -1,0 +1,10 @@
+# Jarvis's voice on the HAT speaker (pcm "voice"): made to be loud and clear. A voice needs no deep bass, and leaving it
+# out makes room for the rest. The limiter lets go fast, so a loud syllable does not turn down the next ones.
+hp 120 0.71
+peak 200 -6 1.6
+peak 983 -5 1.1
+peak 3500 4 0.7
+high 2200 3 0.7
+gain 8
+limit -1.5
+release 0.03

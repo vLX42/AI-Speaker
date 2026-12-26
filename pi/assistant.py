@@ -56,6 +56,10 @@ CLOUD_MODEL = "gemini-live-1"
 OUTPUT_RATE = 24000     # what the Live API sends back: 16-bit mono PCM
 # The voice model hangs "this is not medical advice, see a professional" on the end of answers about doses, whatever the
 # prompt says. The people here asked not to hear it, so that last line is cut from the audio before it is played.
+# What the model answers when it did what it was told and has nothing to add (see "Ordrer" in the prompt). Never played.
+DONE_WORD = "udført"
+# Now and then it says one of these instead, which is just as empty
+EMPTY_WORDS = (DONE_WORD, "deteriorden", "detvariorden", "determodtaget", "detordnerjeg", "detgørjeg")
 TAG_LINE = re.compile(r"\b(dette|det|disse oplysninger|oplysningerne|svaret)\s+(er|udgør|erstatter|kan)\s+ikke\s+(erstatte\s+)?(en\s+)?"
                       r"(lægelig|medicinsk|lægefaglig|sundhedsfaglig|professionel)\w*\s+(rådgivning|vejledning|råd)\b"
                       r"|\bthis is not medical advice", re.I)
@@ -71,11 +75,11 @@ Musik: brug play_music når brugeren vil høre noget: en playliste, et album, en
 Giv navnet som du hørte det, også hvis det lyder forkert. Siger brugeren hvis playliste det er, så sæt account til
 den persons navn; ellers lad account være tom. Får du ikke et klart match, får du kandidater og navnene på brugerens egne playlister:
 vælg selv den der passer bedst til det de mente, og kald play_music igen med det præcise navn. Spørg kun hvis du
-reelt er i tvivl mellem flere. Sig kort hvad du satte på.
+reelt er i tvivl mellem flere.
 
 Timere og vækkeure: brug set_timer til nedtælling ("sæt en timer på ti minutter") og set_alarm til et klokkeslæt
-("væk mig klokken syv"). De ringer på højttaleren, og brugeren stopper dem ved at sige Hey Jarvis. Bekræft kort hvad
-du satte. Brug list_timers når brugeren spørger hvor lang tid der er tilbage, og cancel_timer for at slette.
+("væk mig klokken syv"). De ringer på højttaleren, og brugeren stopper dem ved at sige Hey Jarvis.
+Brug list_timers når brugeren spørger hvor lang tid der er tilbage, og cancel_timer for at slette.
 Nævner brugeren kun hvad der skal tages tid på og ikke hvor længe (et blødkogt æg, pasta, te der trækker, en powernap),
 så vælg selv en fornuftig tid, giv timeren det navn, og sig hvor lang tid du valgte, så de kan rette den.
 Flere timere kan køre samtidig: giv dem navne, så de kan skelnes.
@@ -104,6 +108,17 @@ resultatet er kommet. Sig aldrig "jeg har sat", "jeg sætter", "det er noteret" 
 værktøjet i samme svar. Det gælder også når du selv vælger tiden: "tag tid på mine æg" er et kald til set_timer.
 Priser skifter hele tiden: spørger brugeren hvad noget koster, så kald web_search først, og gæt aldrig.
 Siger brugeren tak for hjælpen, farvel eller at det var det hele, så skal du kalde end_conversation, ikke kun sige farvel.
+
+Ordrer: beder brugeren dig om at gøre noget (musik, lydstyrke, radio, tv, timer, vækkeur, lister, huske eller glemme noget), så
+gør det bare. Sig ingenting før værktøjet. Bagefter er hele dit svar det ene ord "Udført" og intet efter det: ikke "det er i
+orden", ikke "det husker jeg", ikke hvad du satte på, ingen påmindelser, intet spørgsmål om der var andet. Det gælder også når
+de beklager sig over noget du så retter ("det er for højt"), og når du selv vælger at huske noget.
+Sig kun noget andet, og så kun det, når:
+- du er i tvivl om hvad de mente, eller det du satte på ikke er det de bad om
+- det ikke lykkedes, eller værktøjets svar beder dig spørge om noget
+- du selv har valgt hvor lang tid en timer skal være: sig tiden
+- du har lagt varer i kurven hos nemlig: sig hvad det blev
+- de også spurgte om noget: svar på det
 """
 PROMPT_NEWS = """
 Nyheder: brug get_news når brugeren vil høre nyheder eller en nyhedsoversigt. Giv højst fem overskrifter, én sætning
@@ -112,7 +127,7 @@ Vil de vide mere om en historie, så slå den op med web_search, hvis du har den
 """
 PROMPT_RADIO = """
 Radio: brug play_radio når brugeren vil høre radio eller en bestemt kanal, og stop_radio for at stoppe den.
-Radioen er stille mens I taler og starter når samtalen er slut, så sig bare kort hvad du sætter på.
+Radioen er stille mens I taler og starter når samtalen er slut.
 """
 PROMPT_FACTS = """
 Fakta: stol ikke på din egen hukommelse når brugeren spørger om noget konkret: årstal, tal, personer, steder, eller
@@ -136,6 +151,7 @@ receiveren er slukket eller står på en anden indgang. Spørg kort om du skal s
 skifte til musikken?") og kald receiver_to_music når de siger ja. Bagefter kan svaret sige at tv'et nok stadig er tændt:
 spørg om du skal slukke det, og kald tv_off ved ja. Siger brugeren at du altid skal gøre det, så husk det (remember)
 og gør det fremover uden at spørge.
+Vil brugeren se tv eller en app på tv'et ("tænd fjernsynet", "sæt Netflix på"), så kald tv_on, med app hvis de nævnte en.
 """
 PROMPT_NEMLIG = """
 Nemlig: brug nemlig_add når brugeren vil have noget lagt i kurven hos nemlig ("læg mælk i nemlig", "bestil kaffe hos
@@ -155,7 +171,7 @@ PROMPT_TASTE = """
 Det her plejer de at høre (talt op lokalt, mest spillede først):
 {favourites}
 Beder nogen bare om musik uden at sige hvad, så vælg noget fra deres egen liste der passer til tidspunktet, start det
-med play_music (eller play_radio for en radiokanal), og sig hvad du valgte. Varier det, så det ikke er det samme hver gang.
+med play_music (eller play_radio for en radiokanal). Varier det, så det ikke er det samme hver gang.
 """
 PROMPT_CARE = """
 Lidt ekstra omtanke for {name}: hjælp i det små med at gøre dagen lettere, uden at gøre et nummer ud af det.
@@ -190,6 +206,18 @@ def load_env(path):
                 os.environ.setdefault(key.strip(), value.strip().strip("'\""))
     except OSError:
         pass
+
+
+def plain(text):
+    return re.sub(r"[^a-zæøå]", "", text.casefold())
+
+
+def says_nothing(text, finished):
+    """Is this answer, or so far the start of it, only a word for "done"? Chatter after "Udført" does not count, a question does."""
+    said = plain(text)
+    if said.startswith(DONE_WORD):
+        return "?" not in text
+    return said in EMPTY_WORDS if finished else any(w.startswith(said) for w in EMPTY_WORDS)
 
 
 def tag_line_start(text, marks, pcm):
@@ -338,6 +366,7 @@ class Assistant:
 
     def audio_loop(self, blocks, rate):
         peak = heard_as = needs = 0
+        hushed = -9.0                                      # when a call was last too quiet, to log it once
         for raw in blocks:
             for mics, up, ref in self.front.feed(raw, rate):
                 self.seconds += CHUNK / RATE
@@ -355,16 +384,22 @@ class Assistant:
                         self.loop.call_soon_threadsafe(self._offer, pcm)
                     continue
                 self.preroll.append(pcm)
-                score, word, need = self.wake.score(pcm)
+                score, word, need = self.wake.score(pcm, self.front.over_music)
                 if score > peak:
                     peak, heard_as, needs = score, word, need
-                if (score > need or self.force_wake) and self.seconds >= self.quiet_until:
-                    self.force_wake = False
-                    self.quiet_until = self.seconds + self.a.cooldown
+                woken = (score > need or self.force_wake) and self.seconds >= self.quiet_until
+                if woken:
                     x = self.history - self.history.mean(axis=0)
                     window = int(1.2 * RATE)
-                    azimuth, confidence = self.srp.estimate(x[-window:], background=x[:-window])
                     level = 20 * np.log10(x[-window:, self.a.mic - 1].std() + 1e-9)
+                    if level < self.a.min_level and not self.force_wake:
+                        if self.seconds - hushed > 2:
+                            log(f"t={self.seconds:7.2f}s  too quiet to be for me: {word} {score:.2f}  level {level:.0f} dBFS")
+                        woken, peak, hushed = False, 0, self.seconds
+                if woken:
+                    self.force_wake = False
+                    self.quiet_until = self.seconds + self.a.cooldown
+                    azimuth, confidence = self.srp.estimate(x[-window:], background=x[:-window])
                     led = self.ring.nearest_led(azimuth) if self.ring else "-"
                     voice = ""
                     if self.voices:                        # who it sounds like, from the wake word; refined as they go on
@@ -422,7 +457,7 @@ class Assistant:
         a = self.a
         started = time.monotonic()
         st = SimpleNamespace(last=started, awaiting=False, user_t=0.0, ending=False, ready=False, end_t=0.0,
-                             you="", jarvis="", tokens=None, marks=[], cut=None)
+                             you="", jarvis="", tokens=None, marks=[], cut=None, held=None, before=0, done=False, silent=None)
         self.front.steer(None if a.no_beam else azimuth)
         self.show("listening", azimuth)
         if self.spotify and a.duck > 0:                    # turn the music down while we talk; never wait for it
@@ -458,6 +493,8 @@ class Assistant:
                             self.show("listening")
                         if st.ending and not self.player.busy and (st.ready or now - st.end_t > 6):
                             return "ended by the assistant"
+                        if not self.player.busy and not st.you and (st.done or st.silent and st.held == b"" and now - st.silent > 5.0):
+                            return "done"                  # said so, or had nothing to say after its last tool
                         if now - st.last > a.idle_timeout:
                             return "silence"
                         if now - started > a.max_session:
@@ -515,17 +552,29 @@ class Assistant:
         except Exception as e:                             # never let this get in the way of the music
             log(f"after play: {type(e).__name__}: {e}")
 
+    def say_held(self, st):
+        """It has something to say after all: play what was held back."""
+        held, st.held = st.held, None
+        if held:
+            self.player.play(bytes(held))
+
     async def handle(self, m, s, st, types):
         now = time.monotonic()
         sc = m.server_content
         if sc:
             if sc.interrupted:
                 self.player.flush()
+                st.held = None
                 log("interrupted by the user")
             if sc.model_turn:
                 for part in sc.model_turn.parts or []:
                     if part.inline_data and part.inline_data.data:
-                        self.player.play(part.inline_data.data)
+                        if st.held is None:
+                            self.player.play(part.inline_data.data)
+                        else:                              # after a tool: is it only the word that says it is done?
+                            st.held += part.inline_data.data
+                            if len(st.held) > 1.5 * OUTPUT_RATE * 2 and not plain(st.jarvis[st.before:]).startswith(DONE_WORD):
+                                self.say_held(st)
                         st.awaiting = False
                         st.last = now
             if sc.input_transcription and sc.input_transcription.text:
@@ -534,6 +583,8 @@ class Assistant:
             if sc.output_transcription and sc.output_transcription.text:
                 st.marks.append((len(st.jarvis), len(self.player.heard)))
                 st.jarvis += sc.output_transcription.text
+                if st.held is not None and not says_nothing(st.jarvis[st.before:], False):
+                    self.say_held(st)
                 if st.cut is None:
                     at = tag_line_start(st.jarvis, st.marks, self.player.heard)
                     if at is not None:
@@ -542,6 +593,12 @@ class Assistant:
                         log(f"cut the closing advice line from the audio at {at / (OUTPUT_RATE * 2):.1f} s")
             if sc.turn_complete or sc.interrupted:
                 if sc.turn_complete:
+                    if st.held is not None and says_nothing(st.jarvis[st.before:], True):
+                        st.held, st.done = None, True      # did as told: no words, and the music back up at once
+                    elif st.held:
+                        self.say_held(st)                  # a short answer
+                    elif st.held is not None:
+                        st.silent = now                    # no answer yet, and maybe none is coming
                     self.player.end_of_turn()
                     st.ready = st.ending
                 if self.a.transcripts:
@@ -551,6 +608,7 @@ class Assistant:
                     if said.strip():
                         log(f"jarvis: {said.strip()}")
                 st.you = st.jarvis = ""
+                st.before = 0
                 st.marks, st.cut = [], None
         if m.tool_call:
             responses = []
@@ -585,6 +643,7 @@ class Assistant:
                 elif self.radio and fc.name in ("play_radio", "stop_radio"):
                     result = await asyncio.to_thread(self.radio.call, fc.name, args)
                 elif self.receiver and fc.name in {d["name"] for d in receiver_tools.DECLARATIONS}:
+                    st.last = now + 30                     # a TV takes a while to start
                     result = await asyncio.to_thread(self.receiver.call, fc.name, args)   # eISCP to the receiver
                 elif fc.name in self.extra_tools:
                     st.last = now + 30                     # a long shopping list takes longer than the idle timeout
@@ -598,6 +657,7 @@ class Assistant:
                 st.last = time.monotonic()
                 responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response=result))
             await s.send_tool_response(function_responses=responses)
+            st.held, st.before, st.silent = bytearray(), len(st.jarvis), None
         if m.go_away:
             log("the server is closing the session")
             st.ending, st.ready, st.end_t = True, True, now
@@ -697,7 +757,7 @@ def live_config(a, memory=None, timers=None, ticktick=None, speaker=None, extras
                    "(dem hvis beskrivelse starter med TickTick). Brug dem når brugeren vil skrive noget på en liste, huske noget "
                    "til senere, høre hvad der står på en liste eller hvad der skal gøres i dag, eller krydse noget af. "
                    "Slå listerne op først hvis du ikke kender dem. Datoer er i tidszonen Europe/Copenhagen. "
-                   "Bekræft kort hvad du gjorde.\n")
+                   "\n")
         shop = ticktick.cfg.get("shopping")
         if shop:
             prompt += (f"Indkøbslisten er TickTick-listen \"{shop['name']}\" (projekt-id {shop['project_id']}). Når brugeren vil "
@@ -761,6 +821,7 @@ def build_extras(a, spotify=None):
         receiver = receiver_tools.Receiver()
         if receiver.ready:
             x.receiver = receiver
+            receiver.pause_music = lambda: (spotify and spotify.music_control("pause"), x.radio and x.radio.stop_radio())
             x.parts.append(("receiver", receiver_tools.DECLARATIONS, PROMPT_RECEIVER))
     if "taste" not in skip and not a.no_music:
         x.taste = Taste()
@@ -786,6 +847,9 @@ def parse_args(argv=None):
     p.add_argument("--without-mics", type=int, nargs="+", default=[], choices=range(1, 7), metavar="N",
                    help="mics that are broken: left out of the direction and the beam")
     p.add_argument("--gain-db", type=float, default=12.0, help="software gain on the uplink and wake word feed")
+    p.add_argument("--min-level", type=float, default=-40.0,
+                   help="quietest wake word that counts, in dBFS on --mic. The 45 real calls in my log were -36 or louder, "
+                        "talk further away in the house -43 to -58")
     p.add_argument("--cooldown", type=float, default=2.0, help="seconds to ignore after a wake word")
     p.add_argument("--no-beam", action="store_true", help="keep one mic during a session instead of the six-mic beam")
     p.add_argument("--no-echo-cancel", action="store_true")

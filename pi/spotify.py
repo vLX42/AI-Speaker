@@ -93,10 +93,12 @@ DECLARATIONS = [
     },
     {
         "name": "set_volume",
-        "description": "Set the music volume on the living-room receiver. Give either level or change.",
+        "description": "Set the music volume on the living-room receiver. Give either level or change. It is heard at once, so "
+                       "answer with a word or two.",
         "parameters": {"type": "OBJECT", "properties": {
             "level": {"type": "INTEGER", "description": "Absolute volume, 0 to 100"},
-            "change": {"type": "INTEGER", "description": "Relative change, e.g. 10 for louder or -10 for quieter"},
+            "change": {"type": "INTEGER", "description": "Relative change: 15 for louder (also 'a bit'), 25 for a lot louder, "
+                       "10 for a tiny bit. Negative for quieter"},
         }},
     },
     {
@@ -153,6 +155,8 @@ class Spotify:
         self.web_token, self.web_token_until = None, 0.0
         self.vol_lock = threading.Lock()
         self.speaker = None                                # who is talking to Jarvis right now, when the voice tells
+        self.duck_now = threading.Event()                  # set when a conversation starts
+        self.on_the_way = None                             # where a fade was going when a conversation cut it short
         self.ducked = None                                 # {"restore": level, "low": level} while a conversation runs
 
     def keep_fresh(self, every=MAX_AGE):
@@ -434,25 +438,43 @@ class Spotify:
             out["note"] = "all-of-Spotify search is not set up, so only the user's library can be played"
         return out
 
+    STEP = 10                                              # the smallest change that is worth asking for: 6 dB here
+
+    def fade(self, start, end, seconds, interruptible=False):
+        """Move the volume in small steps. The receiver needs about 0.07 s for each. True when it got all the way."""
+        steps = max(1, min(abs(end - start), round(seconds / 0.07)))
+        for k in range(1, steps + 1):
+            if interruptible and self.duck_now.is_set():
+                return False
+            self.api("POST", "/player/volume", {"volume": round(start + (end - start) * k / steps)})
+            if k < steps:
+                time.sleep(seconds / steps)
+        return True
+
     def duck(self, points):
-        """Turn playing music down for the length of a conversation. Does nothing when nothing plays."""
+        """Fade playing music down for the length of a conversation. Does nothing when nothing plays."""
+        self.duck_now.set()                                # a fade back up that is still running stops here
         with self.vol_lock:
+            self.duck_now.clear()
+            on_the_way, self.on_the_way = self.on_the_way, None
             st = self.status()
             if self.ducked or not st or st.get("paused") or st.get("stopped"):
+                if on_the_way:                             # paused while it was fading up: nothing to hear, so go there at once
+                    self.api("POST", "/player/volume", {"volume": on_the_way})
                 return None
             code, vol = self.api("GET", "/player/volume")
             if code != 200:
                 return None
-            now, top = vol["value"], vol["max"]
+            now, top = on_the_way or vol["value"], vol["max"]
             low = max(min(now, round(0.05 * top)), now - round(points * top / 100))
             if low >= now:
                 return None
-            self.api("POST", "/player/volume", {"volume": low})
+            self.fade(vol["value"], low, 0.6)              # quick: the user is already talking
             self.ducked = {"restore": now, "low": low}
             return self.ducked
 
     def unduck(self):
-        """Bring the music back to where it was, or to what the user asked for meanwhile."""
+        """Fade the music back up to where it was, or to what the user asked for meanwhile."""
         with self.vol_lock:
             d, self.ducked = self.ducked, None
             if not d:
@@ -460,8 +482,11 @@ class Spotify:
             code, vol = self.api("GET", "/player/volume")
             if code != 200 or abs(vol["value"] - d["low"]) > 2:    # someone moved the volume by hand meanwhile: leave it
                 return None
-            self.api("POST", "/player/volume", {"volume": d["restore"]})
-            return d["restore"]
+            if not self.fade(vol["value"], d["restore"], 2.0, interruptible=True):
+                self.on_the_way = d["restore"]             # the next conversation started: that one brings it back
+                return d["restore"]
+        self.stay_at(d["restore"], d["low"])
+        return d["restore"]
 
     def music_control(self, action):
         path = {"pause": "/player/pause", "resume": "/player/resume", "next": "/player/next", "previous": "/player/prev"}.get(action)
@@ -470,27 +495,46 @@ class Spotify:
         code, _ = self.api("POST", path, {} if action == "next" else None)
         return {"ok": code == 200, "action": action}
 
+    def stay_at(self, target, low):
+        """A receiver that was just switched on reports its old volume, the turned-down one, and the bridge follows it.
+        So look a few times if it fell back, and put it right. Stops when a conversation or a new volume comes."""
+        for _ in range(4):
+            if abs(target - low) <= 2 or self.duck_now.wait(1.5):
+                return
+            with self.vol_lock:
+                if self.duck_now.is_set() or self.ducked:
+                    return
+                code, vol = self.api("GET", "/player/volume")
+                if code == 200 and abs(vol["value"] - low) <= 2:
+                    self.api("POST", "/player/volume", {"volume": target})
+
     def set_volume(self, level=None, change=None):
-        code, vol = self.api("GET", "/player/volume")
-        if code != 200:
-            return {"error": "the speaker did not answer"}
-        top = vol["max"]
-        with self.vol_lock:
-            d = self.ducked
-            if d and (level is not None or change is not None):   # turned down for the conversation: change what it returns to
-                want = round(int(level) * top / 100) if level is not None else d["restore"] + round(int(change) * top / 100)
-                d["restore"] = max(0, min(top, want))
-                return {"ok": True, "volume": round(100 * d["restore"] / top),
-                        "note": "the music is turned down while we talk; this level applies when the conversation ends"}
-        if level is not None:
-            body = {"volume": max(0, min(top, round(int(level) * top / 100)))}
-        elif change is not None:
-            body = {"volume": max(-vol["value"], min(top - vol["value"], round(int(change) * top / 100))), "relative": True}
-        else:
+        """Heard at once, also when the music is turned down for the conversation: it goes straight to the new level."""
+        if level is None and change is None:
             return {"error": "give level or change"}
-        code, _ = self.api("POST", "/player/volume", body)
-        _, now = self.api("GET", "/player/volume")
-        return {"ok": code == 200, "volume": round(100 * now["value"] / now["max"]) if now else None}
+        self.duck_now.set()                                # a fade that is still running stops here
+        with self.vol_lock:
+            self.duck_now.clear()
+            code, vol = self.api("GET", "/player/volume")
+            if code != 200:
+                return {"error": "the speaker did not answer"}
+            now, top = vol["value"], vol["max"]
+            d, self.ducked = self.ducked, None
+            on_the_way, self.on_the_way = self.on_the_way, None
+            if d and abs(now - d["low"]) > 2:              # moved by hand meanwhile
+                d = None
+            if level is not None:
+                want = round(int(level) * top / 100)
+            else:
+                step = int(change)
+                step = max(step, self.STEP) if step > 0 else min(step, -self.STEP) if step < 0 else 0
+                want = (d["restore"] if d else on_the_way or now) + round(step * top / 100)
+            want = max(0, min(top, want))
+            if not self.fade(now, want, 0.4, interruptible=True):
+                self.on_the_way = want
+        if d:
+            threading.Thread(target=self.stay_at, args=(want, d["low"]), daemon=True).start()
+        return {"ok": True, "volume": round(100 * want / top)}
 
     def now_playing(self):
         st = self.status()

@@ -1,6 +1,7 @@
 /* Equaliser and limiter for the small speaker, as a LADSPA plugin so ALSA can run it (see asoundrc).
  * Reads eq.txt next to the plugin each time a sound starts, so it can be changed without building:
- *     gain DB | hp HZ Q | peak HZ DB Q | high HZ DB Q | low HZ DB Q | limit DB | bass HZ DB Q LIMIT
+ *     gain DB | hp HZ Q | peak HZ DB Q | high HZ DB Q | low HZ DB Q | limit DB | release S | bass HZ DB Q LIMIT
+ * release S: how fast the limiter lets go, 0.15 s unless given. Short makes a voice louder.
  * bass is a peak whose added part never gets louder than LIMIT: full boost when quiet, less when loud.
  * Build:  gcc -O2 -shared -fPIC -o jarvis_eq.so jarvis_eq.c -lm
  */
@@ -88,6 +89,7 @@ static Handle make(const Descriptor *d, unsigned long rate)
         if (n < 2 || kind[0] == '#') continue;
         if (!strcmp(kind, "gain")) e->gain = pow(10, a / 20);
         else if (!strcmp(kind, "limit")) e->limit = pow(10, a / 20);
+        else if (!strcmp(kind, "release") && a > 0) e->release = exp(-1 / (a * rate));
         else if (e->n == MAX || a < 10 || a > rate * 0.45) continue;
         else if (!strcmp(kind, "bass") && n == 5 && c > 0) {
             biquad(&e->band, kind, a, 0, c, rate);
