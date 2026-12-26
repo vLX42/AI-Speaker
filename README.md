@@ -45,6 +45,7 @@ All in [`case/out/print/`](case/out/print/), each already lying the way it print
 | [`feet.stl`](case/out/print/feet.stl) | black | Four feet and the cone that spreads the sound |
 | [`lid.stl`](case/out/print/lid.stl) | black | The top, with the mic holes |
 | [`mic_bracket.stl`](case/out/print/mic_bracket.stl) | black | Holds the mic board up against the lid's O-rings |
+| [`lock_ring.stl`](case/out/print/lock_ring.stl) | black | Twists in under the lid and holds the bracket, no screws |
 | [`button.stl`](case/out/print/button.stl) | black | The press to talk button |
 | [`light_ring.stl`](case/out/print/light_ring.stl) | clear | The ring over the LEDs |
 
@@ -53,14 +54,15 @@ assembly order: [case/README.md](case/README.md).
 
 ## What it does
 
-- **Wake word on the Pi.** Only "Hey Jarvis" detection runs locally (openWakeWord). Nothing leaves
-  the house until it hears that.
+- **Wake word on the Pi.** Only the listening for "Hey Jarvis", or just "Jarvis", runs locally (openWakeWord). Nothing
+  leaves the house until it hears that.
 - **Then a live voice session in the cloud** (Gemini Live, the `gemini-live-1` model). Mic audio up, spoken Danish answers down.
   You can interrupt it. The session closes after a few seconds of silence.
-- **Uses all six mics.** It finds the direction of the voice, points a beam that way and lights the
+- **Uses all six mics**, or the ones that still work. It finds the direction of the voice, points a beam that way and lights the
   LED ring towards you. Echo cancelling runs against the HAT's own playback loopback.
 - **Music.** The Pi is also a Spotify speaker (go-librespot) with HDMI out to a receiver. Jarvis
   finds playlists, albums, artists and songs, starts them, skips, pauses and sets the volume.
+  It can also play on its own speaker, with an equaliser measured with its own mics.
   Works with more than one Spotify account in the house.
 - **Guesses who is talking** from the pitch of the voice, and picks that person's playlists.
 - **Asks before it takes over the receiver.** If music starts while the receiver is off or on the TV
@@ -69,7 +71,7 @@ assembly order: [case/README.md](case/README.md).
 - **Listens for your own names.** It gives the voice model a list of your artists and playlists, so an odd name
   is heard right. In a test with a computer voice that took it from 7 to 12 right out of 12.
 - **Radio.** DR's channels (P1 to P8 Jazz) on the same speakers. Silent while you talk to it.
-- **News briefing** from DR's headlines.
+- **News briefing** from DR's headlines, and technology news from Ingeniøren (ing.dk).
 - **New films and series** on the home Jellyfin server.
 - **Timers and alarms**, kept on the Pi so they survive a restart. "A timer for a soft-boiled egg" works too.
 - **Looks things up instead of guessing.** Wikipedia, MedlinePlus for health questions,
@@ -77,13 +79,17 @@ assembly order: [case/README.md](case/README.md).
 - **Weather** from Open-Meteo, **Google search** for current things. The search is a tool of its own: with Google's
   built-in one switched on, the voice model googled the weather and the news instead of using the tools above.
 - **TickTick** for the shopping list and to-dos, through TickTick's own MCP server.
+- **Groceries at nemlig.com.** "Put milk in nemlig" adds the milk you usually buy, from your past orders, and tells you
+  about offers, a changed price or a clearly cheaper one. It only fills the basket. It can't order or pay, you do that
+  yourself. Uses [handle-mcp](https://github.com/NJohansen/handle-mcp), which is unofficial, so it can break if nemlig
+  changes their site.
 - **Memory.** A plain local file of short notes it writes itself when it learns something lasting.
 
 ## Hardware
 
 - Raspberry Pi 4 on a network cable, 15 W USB-C supply
 - [ReSpeaker 6-Mic Circular Array kit](https://wiki.seeedstudio.com/ReSpeaker_6-Mic_Circular_Array_kit_for_Raspberry_Pi/) (HAT + mic board with 12 LEDs)
-- A 2 inch, 4 ohm speaker on the HAT's speaker output
+- A speaker on the HAT's speaker output: a 2 inch 4 ohm one, or a 108 mm 8 ohm one in the taller version of the case
 - The printed case, about 270 g of black PLA and a little clear
 
 ## What is in here
@@ -92,7 +98,7 @@ assembly order: [case/README.md](case/README.md).
 |---|---|
 | [`pi/`](pi/) | Everything that runs on the Pi. `assistant.py` is the main program |
 | [`pi/player/`](pi/player/) | The Spotify player setup and the three systemd services |
-| [`case/`](case/) | The case as a FreeCAD script, the print files (`case/out/print/*.stl`), a STEP file and the renders |
+| [`case/`](case/) | The case as a FreeCAD script, the print files (`case/out/print/*.stl`, and `case/out_4inch/print/*.stl` for the 108 mm speaker), a STEP file and the renders |
 | [`led-preview.html`](led-preview.html) | The LED animations in a browser, made from the same code that drives the ring |
 
 ## Running it yourself
@@ -122,7 +128,19 @@ The format of each is at the top of `spotify.py`, `voice.py`, `ticktick.py` and 
 
 Optional extras:
 
+- **Just "Jarvis" as the wake word.** The built-in model wants the "Hey". Put `jarvis_v1.tflite` and `jarvis_v2.tflite` from
+  the [community collection](https://github.com/fwartner/home-assistant-wakewords-collection/tree/main/en/jarvis) in
+  `~/jarvis/wake/` (their licence is unclear, so they are not in here). The service file already asks for them and goes on
+  without them if they are missing. Said in Danish by 12 computer voices, plain "Jarvis" went from 60 to 77 % heard, with no
+  false wakes in 35 minutes of Danish radio.
+- **Music on the HAT's own speaker** instead of HDMI: build `~/jarvis/player/eq/jarvis_eq.c` (the command is at the top of it),
+  copy `eq/asoundrc` to `~/.asoundrc`, set `audio_device: "speaker"` and `external_volume: false` in `player/config.yml`, and
+  add `--output speaker` to `jarvis.service`. `eq/eq.txt` is for my speaker. For yours, stop Jarvis and the music, run
+  `eq/sweep.py out.npz speaker` (it plays loud tones) and then `eq/response.py out.npz`.
+- **A broken mic:** `--without-mics 6` leaves mic 6 out.
 - Radio needs a player program on the Pi: `sudo apt install ffmpeg` (or mpv).
+- nemlig.com needs one login on the Pi: `bash ~/jarvis/nemlig_login.sh`. Your password is not saved, only the login
+  cookie. Without it the nemlig tools are just not there.
 - New films and series need two more lines in `~/jarvis/.env`: `JELLYFIN_URL=http://<server>:8096` and
   `JELLYFIN_API_KEY=...` (made in Jellyfin under Dashboard, API Keys).
 - The receiver part reads the address from `~/jarvis/player/receiver-volume.env`, the same file the volume bridge uses.
@@ -130,12 +148,13 @@ Optional extras:
 
 ## Not verified
 
-- The case is not printed. Fit, sound, how well the mics hear through the lid, and heat are all untested.
+- nemlig.com with a real account. So far it is tested against a stand-in shop that answers in nemlig's format.
+- The first version of the case is printed. The new lid with the lock ring, and the taller body for the 108 mm speaker, are not.
   The speaker's sizes were read off photos with a ruler in them, good to about a millimetre.
   Print `fit_test.stl` first, it takes ten minutes.
 - It is built for my living room: one Pi, Danish, a Pioneer receiver. Expect to change things.
 - Everything runs on the Pi with the real voice model, but the newest parts were tested with typed questions and a
-  computer voice, with the sound going to a file. Not tried yet: radio out loud, switching the real receiver, and a
+  computer voice, with the sound going to a file. Not tried yet: switching the real receiver, and a
   real Jellyfin server. Whether the TV obeys the receiver's off command is unknown.
 - Known misses: it sometimes shortens a long playlist name and picks the wrong one, and it can answer what something
   costs without looking it up.

@@ -1,0 +1,10 @@
+# The speaker's correction, from a measurement with Jarvis's own mics (sweep.py). Read each time a sound starts.
+# Below 70 Hz it only distorts, so that is taken out; the two humps come down; bass and treble go up a little.
+hp 70 0.54
+hp 70 1.31
+peak 145 4 1.0
+peak 245 -5 1.8
+peak 890 -4.5 2.0
+high 2400 4 0.7
+gain 0
+limit -1

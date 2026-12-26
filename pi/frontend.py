@@ -8,6 +8,7 @@ here works at 16 kHz mono blocks of 80 ms:
 Channels 7-8 are the HAT's own playback loopback, sampled by the same ADC clock as
 the mics, which makes them an exact reference for the echo canceller.
 """
+import os
 import queue
 import subprocess
 import threading
@@ -112,9 +113,9 @@ def to_int16(x):
 
 
 class FrontEnd:
-    def __init__(self, gain_db=12.0, mic=1, echo_cancel=True):
+    def __init__(self, gain_db=12.0, mic=1, echo_cancel=True, without=()):
         self.gain = 10 ** (gain_db / 20)
-        self.beam = Beam(mic)
+        self.beam = Beam(mic, without)
         self.aec = EchoCanceller() if echo_cancel else None
         self.down = soxr.ResampleStream(CARD_RATE, RATE, CHANNELS, dtype="float32", quality="HQ")
         self.pending = np.zeros((0, CHANNELS), np.float32)
@@ -141,19 +142,33 @@ class FrontEnd:
 
 
 class WakeWord:
-    def __init__(self, model="hey_jarvis", threshold=0.5):
-        try:
-            self.oww = OpenWakeWord.from_builtin(Model(model))
-        except ValueError:
-            self.oww = OpenWakeWord.from_model(model)
+    """One or more wake word models on the same features. A model is a built-in name or the path to an openWakeWord
+    .tflite, with its own threshold after a colon if it needs another one: "hey_jarvis", "~/jarvis/wake/jarvis_v1.tflite:0.7"."""
+
+    def __init__(self, models=("hey_jarvis",), threshold=0.5):
+        self.models = []                                   # name, threshold, detector
+        for spec in [models] if isinstance(models, str) else models:
+            model, _, own = spec.partition(":")
+            path = os.path.expanduser(model)
+            try:
+                oww = OpenWakeWord.from_builtin(Model(model))
+            except ValueError:
+                if not os.path.exists(path):
+                    log(f"wake word model {path} is not there, going on without it")
+                    continue
+                oww = OpenWakeWord.from_model(path)
+            self.models.append((os.path.basename(path).removesuffix(".tflite"), float(own or threshold), oww))
+        if not self.models:
+            raise SystemExit("no wake word model")
         self.features = OpenWakeWordFeatures.from_builtin()
-        self.threshold = threshold
         self.score(bytes(CHUNK * 2))          # the feature model starts with 8 s of silence to chew through
 
     def score(self, pcm):
-        """16 kHz mono int16 bytes in, the highest wake word probability seen in them out."""
-        best = 0.0
+        """16 kHz mono int16 bytes in; out comes (score, name, threshold) of the model that is closest to triggering,
+        or furthest past it."""
+        best = {name: 0.0 for name, _, _ in self.models}
         for emb in self.features.process_streaming(pcm):
-            for prob in self.oww.process_streaming(emb):
-                best = max(best, float(prob))
-        return best
+            for name, _, oww in self.models:
+                for prob in oww.process_streaming(emb):
+                    best[name] = max(best[name], float(prob))
+        return max(((best[name], name, need) for name, need, _ in self.models), key=lambda s: s[0] - s[2])

@@ -1,0 +1,13 @@
+# ~/.asoundrc on the Pi. "speaker" is the speaker on the HAT: left and right mixed to one, then the equaliser
+# (eq.txt), then the HAT's shared mixer, so music and Jarvis's voice can sound at the same time.
+pcm.speaker {
+    type plug
+    slave { pcm "speaker_eq" channels 2 rate 48000 }
+    ttable { 0.0 0.5  0.1 0.5  1.0 0.5  1.1 0.5 }
+}
+pcm.speaker_eq {
+    type ladspa
+    slave.pcm "plug:dmixer"
+    path "/home/pi/jarvis/player/eq"
+    playback_plugins [ { label jarvis_eq } ]
+}

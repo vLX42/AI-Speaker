@@ -24,19 +24,21 @@ class SrpPhat:
     speaker's voice colour do not matter, only the arrival-time differences.
     """
 
-    def __init__(self, rate=16000, nfft=1024, fmin=300, fmax=3500, step_deg=2, elevation_deg=20):
+    def __init__(self, rate=16000, nfft=1024, fmin=300, fmax=3500, step_deg=2, elevation_deg=20, without=()):
         self.nfft = nfft
+        self.use = [m for m in range(6) if m + 1 not in without]      # a broken mic would only add noise
         freqs = np.fft.rfftfreq(nfft, 1 / rate)
         self.band = (freqs >= fmin) & (freqs <= fmax)      # below 300 Hz the delays are tiny and hum lives there
         self.azimuths = np.arange(0, 360, step_deg)
         a = np.radians(self.azimuths)
         towards = np.stack([np.cos(a), np.sin(a)], axis=1) * np.cos(np.radians(elevation_deg))
-        lead = towards @ MICS.T / SPEED_OF_SOUND           # (angles, mics): how much earlier each mic hears it
+        lead = towards @ MICS[self.use].T / SPEED_OF_SOUND           # (angles, mics): how much earlier each mic hears it
         self.steer = np.exp(-2j * np.pi * lead[:, :, None] * freqs[self.band][None, None, :]).astype(np.complex64)
         self.window = np.hanning(nfft).astype(np.float32)
 
     def response(self, x):
         """Steered power per azimuth for x: (samples, 6) floats, loudness-weighted and normalised."""
+        x = x[:, self.use]
         power = np.zeros(len(self.azimuths))
         weight = 0.0
         for start in range(0, len(x) - self.nfft + 1, self.nfft // 2):
@@ -65,7 +67,8 @@ class Beam:
 
     TAPS = 25
 
-    def __init__(self, mic=1):
+    def __init__(self, mic=1, without=()):
+        self.use = [m for m in range(6) if m + 1 not in without]
         self.tail = np.zeros((self.TAPS - 1, 6), np.float32)
         self.mic = mic
         self.steer(None)
@@ -80,9 +83,9 @@ class Beam:
             a, e = np.radians(azimuth), np.radians(elevation)
             towards = np.array([np.cos(a), np.sin(a)]) * np.cos(e)
             lead = MICS @ towards / SPEED_OF_SOUND * RATE      # samples each mic hears the voice early
-            for m in range(6):                                 # delay each mic by its lead: fractional-delay sinc
+            for m in self.use:                                 # delay each mic by its lead: fractional-delay sinc
                 f = np.sinc(taps - centre - lead[m]) * np.hamming(self.TAPS)
-                h[m] = f / f.sum() / 6
+                h[m] = f / f.sum() / len(self.use)
         self.h = h
 
     def process(self, mics):

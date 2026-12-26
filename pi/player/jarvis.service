@@ -8,7 +8,8 @@ Environment=PYTHONUNBUFFERED=1
 # Voice level on the HAT's speaker output, 0..31 in 1.5 dB steps (the HAT's own service resets it at boot)
 ExecStartPre=-/usr/bin/amixer -q -c seeed8micvoicec sset Speaker 29
 # Voice: Charon is one of the API's male voices (others: Puck, Fenrir, Orus). Without --language the API falls back to American English
-ExecStart=%h/jarvis/venv/bin/python %h/jarvis/assistant.py --voice Charon --language da-DK --web-search
+# The two jarvis_*.tflite files are for plain "Jarvis" without the "Hey" (see the README); missing ones are skipped
+ExecStart=%h/jarvis/venv/bin/python %h/jarvis/assistant.py --model hey_jarvis %h/jarvis/wake/jarvis_v1.tflite:0.98 %h/jarvis/wake/jarvis_v2.tflite:0.5 --voice Charon --language da-DK --web-search
 StandardOutput=append:/home/pi/jarvis/assistant.log
 StandardError=append:/home/pi/jarvis/assistant.log
 Restart=always

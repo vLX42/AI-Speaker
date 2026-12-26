@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Jarvis: a local wake word, then a live voice session in the cloud.
 
-Idle: only the wake word model runs, nothing leaves the Pi. On "Hey Jarvis" the six
+Idle: only the wake word model runs, nothing leaves the Pi. On "Hey Jarvis" the
 mics give the direction of the voice, the beam turns that way, the LED ring points at
 the speaker, and a Gemini Live session opens: mic audio up, spoken answers down through
 the HAT's speaker output. The session closes after a few seconds of silence, or when
@@ -35,11 +35,13 @@ import numpy as np
 
 import lookup as lookup_tools
 import media as media_tools
+import nemlig as nemlig_tools
 import news as news_tools
 import radio as radio_tools
 import receiver as receiver_tools
 import spotify as spotify_tools
 import weather as weather_tools
+from nemlig import Nemlig
 from taste import Taste
 from timers import DECLARATIONS as TIMER_TOOLS
 from timers import Timers, chime
@@ -134,6 +136,16 @@ receiveren er slukket eller står på en anden indgang. Spørg kort om du skal s
 skifte til musikken?") og kald receiver_to_music når de siger ja. Bagefter kan svaret sige at tv'et nok stadig er tændt:
 spørg om du skal slukke det, og kald tv_off ved ja. Siger brugeren at du altid skal gøre det, så husk det (remember)
 og gør det fremover uden at spørge.
+"""
+PROMPT_NEMLIG = """
+Nemlig: brug nemlig_add når brugeren vil have noget lagt i kurven hos nemlig ("læg mælk i nemlig", "bestil kaffe hos
+nemlig"). Send alle varerne i ét kald, med navnet som brugeren sagde det. Værktøjet finder selv det mærke de plejer at
+købe. Sig bagefter kort hvad der kom i kurven, med mærke og pris, så de kan rette dig. Er varen på tilbud, er prisen
+ændret siden sidst (price_last_time), eller er der en klart billigere (cheaper_alternative), så nævn det i én sætning.
+Står noget under ask_the_user, så er det IKKE lagt i kurven: spørg med to eller tre af valgene, og kald nemlig_add igen
+med product_id når de har valgt. Var det et ord for noget bestemt de plejer at købe, så husk det (remember).
+Du kan ikke bestille eller betale: det gør de selv på nemlig.com. Sig det kun hvis de beder om det.
+Siger brugeren kun "indkøbslisten" og ikke nemlig, så er det listen i TickTick som ellers.
 """
 PROMPT_MEDIA = """
 Film og serier: brug new_to_watch når brugeren spørger om der er kommet noget nyt at se, nye film eller nye afsnit.
@@ -306,9 +318,9 @@ class Assistant:
         self.timers = timers
         self.ringing = False                               # a timer or alarm is sounding right now
         self.chime = chime(OUTPUT_RATE)
-        self.front = FrontEnd(a.gain_db, a.mic, echo_cancel=not a.no_echo_cancel)
+        self.front = FrontEnd(a.gain_db, a.mic, echo_cancel=not a.no_echo_cancel, without=a.without_mics)
         self.wake = WakeWord(a.model, a.threshold)
-        self.srp = SrpPhat(rate=RATE)
+        self.srp = SrpPhat(rate=RATE, without=a.without_mics)
         self.ring = ring
         self.player = Player(a.output, a.volume)
         self.connect = connect                             # None: no cloud session, wake word only
@@ -325,7 +337,7 @@ class Assistant:
     # ---- audio thread: front end, wake word, direction, uplink
 
     def audio_loop(self, blocks, rate):
-        peak = 0.0
+        peak = heard_as = needs = 0
         for raw in blocks:
             for mics, up, ref in self.front.feed(raw, rate):
                 self.seconds += CHUNK / RATE
@@ -343,9 +355,10 @@ class Assistant:
                         self.loop.call_soon_threadsafe(self._offer, pcm)
                     continue
                 self.preroll.append(pcm)
-                score = self.wake.score(pcm)
-                peak = max(peak, score)
-                if (score > self.a.threshold or self.force_wake) and self.seconds >= self.quiet_until:
+                score, word, need = self.wake.score(pcm)
+                if score > peak:
+                    peak, heard_as, needs = score, word, need
+                if (score > need or self.force_wake) and self.seconds >= self.quiet_until:
                     self.force_wake = False
                     self.quiet_until = self.seconds + self.a.cooldown
                     x = self.history - self.history.mean(axis=0)
@@ -363,7 +376,7 @@ class Assistant:
                         voice = "  " + voice
                         if self.spotify:
                             self.spotify.speaker = self.speaker
-                    log(f"t={self.seconds:7.2f}s  WAKE score {score:.2f}  azimuth {azimuth:5.0f} deg  "
+                    log(f"t={self.seconds:7.2f}s  WAKE {word} {score:.2f}  azimuth {azimuth:5.0f} deg  "
                         f"confidence {confidence:.2f}  level {level:.0f} dBFS  led {led}{voice}")
                     self.on_wake(azimuth)
                 if int(self.seconds / 2) != int((self.seconds - CHUNK / RATE) / 2):   # every 2 s
@@ -374,9 +387,9 @@ class Assistant:
                         heard = np.frombuffer(b"".join(self.preroll), dtype="<i2").astype(np.float32) / 32768.0
                         loud = 20 * np.log10(float(np.sqrt(np.mean(np.square(heard)))) + 1e-9)
                         voice = "  " + self.voices.who(heard, RATE)[1] if self.voices else ""
-                        log(f"t={self.seconds:7.2f}s  near miss: score {peak:.2f} (needs {self.a.threshold:.2f})  "
+                        log(f"t={self.seconds:7.2f}s  near miss: {heard_as} {peak:.2f} (needs {needs:.2f})  "
                             f"uplink level {loud:.0f} dBFS{voice}")
-                    peak = 0.0
+                    peak = 0
 
     def on_wake(self, azimuth):
         self.ringing = False                               # "Hey Jarvis" also silences a ringing timer
@@ -574,6 +587,7 @@ class Assistant:
                 elif self.receiver and fc.name in {d["name"] for d in receiver_tools.DECLARATIONS}:
                     result = await asyncio.to_thread(self.receiver.call, fc.name, args)   # eISCP to the receiver
                 elif fc.name in self.extra_tools:
+                    st.last = now + 30                     # a long shopping list takes longer than the idle timeout
                     result = await asyncio.to_thread(self.extra_tools[fc.name], fc.name, args)   # HTTP lookups
                 else:
                     result = {"error": f"unknown tool {fc.name}"}
@@ -717,7 +731,7 @@ def live_config(a, memory=None, timers=None, ticktick=None, speaker=None, extras
 def build_extras(a, spotify=None):
     """The optional parts: each one brings its tools and its lines for the prompt, and is left out when it is
     not set up (no receiver address, no Jellyfin key) or named in --skip."""
-    x = SimpleNamespace(parts=[], tools={}, receiver=None, radio=None, taste=None, care=[], vocabulary=None)
+    x = SimpleNamespace(parts=[], tools={}, receiver=None, radio=None, taste=None, care=[], vocabulary=None, nemlig=None)
     skip = set(a.skip)
     if "names" not in skip and spotify and not a.no_music:
         x.vocabulary = spotify.vocabulary
@@ -732,6 +746,12 @@ def build_extras(a, spotify=None):
     if "media" not in skip and media_tools.ready():
         x.parts.append(("media", media_tools.DECLARATIONS, PROMPT_MEDIA))
         x.tools["new_to_watch"] = media_tools.call
+    if "nemlig" not in skip:
+        nemlig = Nemlig()
+        if nemlig.ready:                                   # offers nothing until nemlig_login.sh has been run
+            x.nemlig = nemlig
+            x.parts.append(("nemlig", nemlig_tools.DECLARATIONS, PROMPT_NEMLIG))
+            x.tools.update({name: nemlig.call for name in nemlig_tools.NAMES})
     if "radio" not in skip and not a.no_music:
         x.radio = radio_tools.Radio()
         if spotify:
@@ -757,11 +777,14 @@ def parse_args(argv=None):
     p.add_argument("--device", default="hw:seeed8micvoicec", help="capture device (8 channels, 48 kHz)")
     p.add_argument("--output", default="ac101", help="playback device for the assistant's voice")
     p.add_argument("--wav", help="replay a recording instead of the live mics: wake word only, no LEDs, no cloud")
-    p.add_argument("--model", default="hey_jarvis", help="wake word: built-in name or path to an openWakeWord .tflite")
+    p.add_argument("--model", nargs="+", default=["hey_jarvis"], metavar="MODEL[:THRESHOLD]",
+                   help="wake words, any number: a built-in name or the path to an openWakeWord .tflite")
     p.add_argument("--threshold", type=float, default=0.35,
                    help="wake word score that triggers. 0.5 missed a Danish 'Hej Jarvis' said as part of a sentence (0.37)")
     p.add_argument("--near-miss", type=float, default=0.15, help="log wake word scores from here up that did not trigger")
     p.add_argument("--mic", type=int, default=1, choices=range(1, 7), help="mic used while the direction is unknown")
+    p.add_argument("--without-mics", type=int, nargs="+", default=[], choices=range(1, 7), metavar="N",
+                   help="mics that are broken: left out of the direction and the beam")
     p.add_argument("--gain-db", type=float, default=12.0, help="software gain on the uplink and wake word feed")
     p.add_argument("--cooldown", type=float, default=2.0, help="seconds to ignore after a wake word")
     p.add_argument("--no-beam", action="store_true", help="keep one mic during a session instead of the six-mic beam")
@@ -777,7 +800,7 @@ def parse_args(argv=None):
     p.add_argument("--no-timers", action="store_true", help="leave out timers and alarms")
     p.add_argument("--no-ticktick", action="store_true", help="leave out the TickTick tools")
     p.add_argument("--no-voices", action="store_true", help="do not guess who is speaking from the pitch of the voice")
-    p.add_argument("--skip", nargs="*", default=[], choices=["news", "radio", "lookup", "receiver", "media", "taste", "care", "names"],
+    p.add_argument("--skip", nargs="*", default=[], choices=["news", "radio", "lookup", "receiver", "media", "taste", "care", "names", "nemlig"],
                    help="leave these parts out")
     p.add_argument("--ring-time", type=float, default=90.0, help="seconds a timer or alarm rings if nobody stops it")
     p.add_argument("--duck", type=int, default=22, metavar="POINTS",
@@ -790,7 +813,10 @@ def parse_args(argv=None):
     p.add_argument("--led-reverse", action="store_true", help="LED numbers run clockwise")
     p.add_argument("--no-leds", action="store_true")
     p.add_argument("--verbose", action="store_true", help="print the peak wake word score every 2 s")
-    return p.parse_args(argv)
+    a = p.parse_args(argv)
+    if a.mic in a.without_mics:
+        p.error(f"--mic {a.mic} is one of --without-mics")
+    return a
 
 
 def main():
@@ -810,6 +836,8 @@ def main():
     if spotify:
         spotify.keep_fresh()
     extras = build_extras(a, spotify)
+    if extras.nemlig:
+        extras.nemlig.keep_fresh(log)
     connect = None
     if os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"):
         from google import genai
@@ -824,7 +852,7 @@ def main():
         ring = Ring(a.led_offset, a.led_reverse)
         ring.start()
     assistant = Assistant(a, connect, ring, spotify, memory, timers, ticktick, voices, extras)
-    log(f"listening for '{a.model}'; cloud session: {a.cloud_model if connect else 'OFF, no API key found'}")
+    log(f"listening for {', '.join(f'{n} ({t:g})' for n, t, _ in assistant.wake.models)}; cloud session: {a.cloud_model if connect else 'OFF, no API key found'}")
     try:
         asyncio.run(assistant.run())
     finally:
