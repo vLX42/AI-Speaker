@@ -3,13 +3,13 @@
 Round body, 150 mm wide and 117 mm tall, on four feet. The speaker screws on from below, under the
 body, and fires down into a 23 mm gap over a cone that turns the sound outward. Its magnet goes up
 into a closed room with a tuned port. Pi and HAT sit in their own room above that. The mic board
-hangs under the lid on four screws, joined to the HAT by its flex cable only. A 15 mm cap
+hangs under the lid, held by a ring that twists in, joined to the HAT by its flex cable only. A 15 mm cap
 in the lid, with a microphone on it, stands on the board's push button: press to talk.
 
-Pictures: `renders/` (front, back, section, exploded, top, under, lid_orings, bracket, bracket_under), made with `render.py`.
+Pictures: `renders/` (front, back, section, exploded, top, under, lid_orings, bracket, bracket_under, lock), made with `render.py`.
 `renders/room.webp` is the living room picture: `render_room.py` renders the room once and the light of
 each of the 12 LEDs on its own, `room_lights.py` adds them up frame by frame with the colours `pi/leds.py` gives.
-Print files: `out/print/*.stl`, eight of them, each already lying the way it prints. `out/jarvis_case.step` for CAD.
+Print files: `out/print/*.stl`, nine of them, each already lying the way it prints. `out/jarvis_case.step` for CAD.
 
 ## Sizes, read off the photos
 
@@ -34,7 +34,7 @@ the shallow pocket and you see the four holes line up, or not. The two solder ta
 48.5 mm hole as well: bend them in towards the basket first. If something is off, change the number
 at the top of `jarvis_case.py` and run it again (takes 20 seconds).
 
-The stack height no longer decides where the mics sit. The mic board screws to posts under the lid,
+The stack height no longer decides where the mics sit. The mic board is pressed up against posts under the lid,
 so lid, posts and the mics' sound holes are one printed part and the mics end up right under their holes
 whatever the stack does. `stack_h` and `head` only set how tall the body is. Under the mic board there are
 5.6 mm to the tallest part of the HAT, which is where the spare flex cable folds away. Still check
@@ -44,6 +44,41 @@ screw heads or nuts.
 ```bash
 cd case && /Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd jarvis_case.py
 ```
+
+## The version for a 108 mm speaker
+
+For a 4 inch woofer (8 ohm, "S1063ER" on its magnet) in place of the small one. Only `body_lower.stl`, `feet.stl`
+and `fit_test.stl` in `out_4inch/print/` are different. Upper body, lid and the small parts are the same as in
+`out/print/`, so already printed ones can stay. The whole thing gets 51 mm taller: 168 mm, still 150 mm wide.
+
+![Cut open, with the 108 mm speaker](renders/section_4inch.jpg)
+![The back, with the port](renders/back_4inch.jpg)
+
+```bash
+cd case && JARVIS_SPEAKER=4inch /Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd jarvis_case.py
+```
+
+| What | Value | From |
+|---|---|---|
+| Frame | 108 mm across the flats, 118 mm across the corners | caliper, photo |
+| Depth, all of it | 58 mm, 35 mm free above the magnet | caliper |
+| Screw holes, centre to centre | 78 mm, square. The holes are 4.5 mm, so M3 has 0.75 mm to spare | photo 77.5, caliper 78.5 |
+| Step behind the rim | 102.3 mm, hole in the baffle is 104 | photo |
+| Rim thickness, surround in front of it | 4 mm, 4 mm | guesses |
+
+The room is 1.2 litres. The port is in the back and part of the lower body: a channel folded against the back wall, down from the
+20 mm mouth, round a bend and up again, 112 mm in all and tuned to about 80 Hz. It prints without supports; its roof is a 14 mm
+bridge. If it booms, a piece of foam in the mouth makes it a closed box.
+
+![The channel, seen from inside with its inner wall cut away](renders/port_4inch.jpg)
+
+Simulated with three real 4 inch, 8 ohm woofers (Dayton TCP115-8 and DA115-8, Visaton W100S-8) and three made-up ones: in 1.2 litres
+such a port moves the point where the bass is 6 dB down by anything from 10 Hz lower to 4 Hz higher, and adds a hump of 2 to 3 dB
+between 130 and 200 Hz. A shorter channel only makes the hump bigger. A port comes into its own in 3 to 4 litres, 11 cm or more taller than this.
+
+The rim seals on 2 mm at the flats, so use soft foam tape. Speaker screws M3 x 10. The rubber pads go under the feet's
+screws, so put those on last. Plastic for the three parts: about 300 g of PLA (4 walls, 35 % infill), 239 g of it the lower body.
+Not printed yet, and how a woofer without a tweeter sounds firing down is not tried.
 
 ## Printing
 
@@ -56,6 +91,7 @@ All parts print without supports. Bed at least 160 x 160 mm.
 | `feet.stl` | black | |
 | `lid.stl` | black | top face on the bed, so a smooth plate gives a smooth top. |
 | `mic_bracket.stl` | black | as it lies. The frame the mic board sits in: its six tabs carry the mics' O-rings where they hang out past the board |
+| `lock_ring.stl` | black | as it lies, 100 % infill. Holds bracket and mic board under the lid |
 | `button.stl` | black | top face on the bed. The microphone is a 0.5 mm deep mark in that face; fill it with paint if you like |
 | `light_ring.stl` | clear | wide face down, 100 % infill |
 
@@ -70,7 +106,6 @@ All screws go straight into 2.6 mm printed holes.
 - 4 x M3 x 16: feet, from below
 - 4 x M3 x 12: upper body to lower body, from inside the electronics room
 - 3 x M3 x 10 countersunk: lid
-- 4 x M2.5 x 8: bracket and mic board to the posts under the lid, from below, into 2.1 mm printed holes
 - 4 x O-ring 3.15 mm inside, 1.8 mm thick (the smallest in Lidl's Parkside 419-piece set): one on the pin of each
   of those posts. The mic board rests on them
 - 6 x O-ring 5 mm inside, 1.8 mm thick (also in the Parkside set): one round each mic, squeezed between lid and board. 5.3 mm inside also
@@ -98,9 +133,12 @@ All screws go straight into 2.6 mm printed holes.
    the four posts: it is a little tight, so it stays there, also the next time the lid comes off.
    Lay a 5 mm O-ring in the round seat at each of the six mics: the rim round it keeps it where it belongs.
    Flex cable into the mic board's socket, then the board face down onto the rings, its push button over
-   the cap. Bracket on top, tabs down: they drop in beside the six mic corners, so it only goes on one way.
-   Four M2.5 x 8 screws through bracket and board: stop about one turn after the screw meets the bracket,
-   when the rings are squeezed to roughly three quarters. The cap is now caught between lid and board.
+   the cap and the four pins through its holes. Bracket on top, tabs down, its three pairs of ears on either side of a hook.
+   Lock ring on top of that, flat face down, its ears in the gaps between the hooks. Press it down and turn it clockwise with
+   the three thumb tabs until it clicks and stops, about 30 degrees. The O-rings are then squeezed to roughly three quarters,
+   and the cap is caught between lid and board. To open: press, and turn it back.
+
+![Lid from below with bracket (white) and lock ring (orange), locked](renders/lock.jpg)
 
 ![The lid from below, O-rings in their seats](renders/lid_orings.jpg)
 
@@ -111,7 +149,7 @@ board's top face right there, so the ring lies on board and tab and is squeezed 
 ![Mic board in its bracket, from above](renders/bracket.jpg)
 ![The same from below](renders/bracket_under.jpg)
 
-(Rings red and bracket grey in the pictures only, so they show. Print the bracket black.)
+(O-rings red, bracket grey and lock ring orange in the pictures only, so they show. Print them black.)
 7. Lid beside the body, other end of the flex cable into the HAT, fold the spare cable in over the HAT.
 8. Lid on, three screws. It only fits one way round now, the way the cable reaches.
 
@@ -143,7 +181,9 @@ closed box. Thin: nothing to gain from the port, this speaker has no more bass t
 
 ## Not verified
 
-Nothing has been printed and nothing was measured with a caliper. Checked in the model only: no part
+The lid, the bracket and the body have been printed once. The O-rings worked; the four small screws that held the bracket did not
+and the bracket was too tight at the mics' corners, hence the lock ring and 0.8 mm of room there. That new version is not printed
+yet: putting it in and turning it was only simulated. The rest is checked in the model only: no part
 overlaps another or the boards, and the clearances in `out/report.json` (speaker frame to the port's
 mouth 5.3 mm, to the feet 4.8 mm, basket to the hole 1.25 mm, cone to the deflector 7.5 mm, flex cable
 socket to the lid 3.4 mm if the socket is 2 mm tall). Calculated, not measured: the mic channel
@@ -151,13 +191,14 @@ socket to the lid 3.4 mm if the socket is 2 mm tall). Calculated, not measured: 
 8 kHz Jarvis uses.
 The O-rings' thickness is assumed, not measured: 1.8 mm, the standard for these sizes. If yours differ, set
 `oring_cs`, `oring_sq` and `mic_oring_id` in `jarvis_case.py` and rebuild. The rings at the posts give the board a soft
-seat that cannot buzz; the screws still touch the board, so this is not full vibration isolation.
+seat that cannot buzz.
 The mic board itself was only read off Seeed's drawing of its top face. Look at yours before printing: the
 mic rings need 4.5 mm of bare board round the middle of each mic (only the mic inside, no small parts under
-the ring), and the bracket touches the underside at the four screw holes and 1.5 mm in from the edge at the
-six mic corners. Between the tab and the board's edge there is a 0.2 mm slit under each ring, a small leak.
-O-rings are much stiffer than foam: the ten of them push back with roughly 100 N in all, which the four
-screws hold, and the two mics furthest from a screw are squeezed a little less than the other four.
+the ring), and the bracket touches the underside 1.5 mm in from the edge at the
+six mic corners. Between the tab and the board's edge there is a 0.8 mm slit under each ring, closed
+below by the bracket.
+O-rings are much stiffer than foam: the ten of them push back with roughly 100 N in all, which the
+six hooks hold, one right beside each mic. If the lock ring turns too hard or too loosely, change `LK_T` by 0.2.
 Not checked: real fit, the sound, mic pickup through the holes, the feel of the button, whether
 the cap rattles when the speaker plays, and heat. The Pi runs at 64 C in open air today; the case has
 cable openings low and fourteen gills high, but a heatsink on the Pi is a good idea.

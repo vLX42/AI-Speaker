@@ -1,0 +1,190 @@
+{
+ "parts": {
+  "body_lower": {
+   "valid": true,
+   "solids": 1,
+   "volume_cm3": 243.5,
+   "size_mm": [
+    150.0,
+    150.0,
+    93.0
+   ]
+  },
+  "feet": {
+   "valid": true,
+   "solids": 1,
+   "volume_cm3": 56.2,
+   "size_mm": [
+    146.0,
+    146.0,
+    30.0
+   ]
+  },
+  "body_upper": {
+   "valid": true,
+   "solids": 1,
+   "volume_cm3": 137.8,
+   "size_mm": [
+    149.3,
+    149.3,
+    41.6
+   ]
+  },
+  "lid": {
+   "valid": true,
+   "solids": 1,
+   "volume_cm3": 50.6,
+   "size_mm": [
+    137.7,
+    137.7,
+    17.1
+   ]
+  },
+  "light_ring": {
+   "valid": true,
+   "solids": 1,
+   "volume_cm3": 2.4,
+   "size_mm": [
+    89.1,
+    88.8,
+    1.6
+   ]
+  },
+  "button": {
+   "valid": true,
+   "solids": 1,
+   "volume_cm3": 1.1,
+   "size_mm": [
+    17.0,
+    17.0,
+    6.0
+   ]
+  },
+  "mic_bracket": {
+   "valid": true,
+   "solids": 1,
+   "volume_cm3": 9.9,
+   "size_mm": [
+    107.5,
+    109.6,
+    5.0
+   ]
+  },
+  "lock_ring": {
+   "valid": true,
+   "solids": 1,
+   "volume_cm3": 8.4,
+   "size_mm": [
+    109.9,
+    111.0,
+    4.6
+   ]
+  }
+ },
+ "levels": {
+  "speaker_lowest": 22.0,
+  "baffle_under": 30.0,
+  "speaker_floor": 35.0,
+  "joint": 123.0,
+  "pi_board_under": 132.0,
+  "mic_array_top": 160.6,
+  "lid_under": 164.6,
+  "top": 167.79999999999998,
+  "lid_seam": 159.6
+ },
+ "overlaps_mm3": {},
+ "clearance_mm": {
+  "pi to upper body": 1.5,
+  "mic array to upper body": 12.49,
+  "mics to the lid above them": 0.42,
+  "mic O-ring to the LED beside it": 0.31,
+  "mic O-ring: how far it hangs out past the board's edge (the bracket's tab is under that part)": 2.06,
+  "mic O-ring: room round the mic's corners inside it": 0.11,
+  "bracket's tabs to the board's edge": 0.8,
+  "bracket to the lid": 0.49,
+  "bracket to the upper body": 3.5,
+  "bracket to the hat's tallest part": 2.2,
+  "button cap to the lid, all round": 0.25,
+  "button cap: how far it can lift before its foot meets the lid": 0.85,
+  "button cap's foot to the mic board under it": 2.0,
+  "flex cable socket (2 mm tall assumed) to lid": 3.4,
+  "hat's tallest part to the mic board": 5.6,
+  "lock ring to the lid, apart from where they press together": 0.7,
+  "lock ring to the upper body": 3.4,
+  "lid's hooks to the upper body": 3.54,
+  "lid's hooks to the pi's tallest socket": 1.3,
+  "lock ring to the hat": 6.02,
+  "mic board to the pins on the posts (it rests on the O-rings, not on these)": 0.4,
+  "O-ring: how much it is squeezed, percent": 22,
+  "O-ring: how much it is stretched over its pin, percent": 8,
+  "hat to upper body": 1.5,
+  "usb-c plug to upper body": 1.1,
+  "hdmi plug to upper body": 1.14,
+  "network plug to upper body": 2.5,
+  "speaker magnet to the floor above": 35.0,
+  "speaker basket to the hole in the baffle, bosses, walls": 0.5,
+  "speaker frame to the feet": 2.81,
+  "sealing rim around the baffle hole, narrowest": 2.0,
+  "speaker screw hole to the edge of the baffle hole": 1.85,
+  "speaker cone to deflector tip": 20.5,
+  "leds to lid": 0.51,
+  "back port's wall to the speaker's basket": 3.44,
+  "back port's open end to the floor above": 41.4,
+  "back port's roof to the floor above": 6.6
+ },
+ "mic_channel": {
+  "room_mm3": 19.9,
+  "rings_at_khz": 14.7
+ },
+ "speaker_room_litres": 1.159,
+ "port": {
+  "mouth_mm": 20.0,
+  "length_mm": 112.0,
+  "second_leg_ends_at": 81.6,
+  "area_mm2": [
+   314,
+   314
+  ],
+  "tuned_to_hz": 80
+ },
+ "exit_area_vs_cone_area": {
+  "cone_mm2": 5411,
+  "ring_under_the_speaker_frame_mm2": 7464,
+  "open_part_between_feet": 0.86
+ },
+ "speaker_as_modelled": {
+  "spk_frame_a": 108.0,
+  "spk_frame_b": 108.0,
+  "spk_hole_a": 78.0,
+  "spk_hole_b": 78.0,
+  "spk_cutout": 104.0,
+  "spk_flange": 4.0,
+  "spk_front": 4.0,
+  "spk_rear": 58.0,
+  "spk_magnet_d": 60.0,
+  "spk_rot": 0.0,
+  "spk_corner": 42.0
+ },
+ "speaker_screw_holes_xy": [
+  [
+   39.0,
+   39.0
+  ],
+  [
+   -39.0,
+   39.0
+  ],
+  [
+   -39.0,
+   -39.0
+  ],
+  [
+   39.0,
+   -39.0
+  ]
+ ],
+ "outside_mm": {
+  "diameter": 150.0,
+  "height": 167.8
+ }
+}

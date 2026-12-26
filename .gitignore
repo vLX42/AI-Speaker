@@ -12,6 +12,8 @@ recordings/
 # rebuilt by case/jarvis_case.py; only the print files, the STEP file and the report are kept
 case/out/assembly/
 case/out/section/
+case/out_*/assembly/
+case/out_*/section/
 
 __pycache__/
 *.pyc

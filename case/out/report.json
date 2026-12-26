@@ -25,19 +25,19 @@
    "solids": 1,
    "volume_cm3": 137.8,
    "size_mm": [
-    154.6,
     149.3,
-    43.4
+    149.3,
+    41.6
    ]
   },
   "lid": {
    "valid": true,
    "solids": 1,
-   "volume_cm3": 45.6,
+   "volume_cm3": 50.6,
    "size_mm": [
-    149.3,
-    149.3,
-    14.0
+    137.7,
+    137.7,
+    17.1
    ]
   },
   "light_ring": {
@@ -46,7 +46,7 @@
    "volume_cm3": 2.4,
    "size_mm": [
     89.1,
-    89.0,
+    88.8,
     1.6
    ]
   },
@@ -63,11 +63,21 @@
   "mic_bracket": {
    "valid": true,
    "solids": 1,
-   "volume_cm3": 11.1,
+   "volume_cm3": 9.9,
    "size_mm": [
-    106.0,
-    106.0,
+    107.5,
+    109.6,
     5.0
+   ]
+  },
+  "lock_ring": {
+   "valid": true,
+   "solids": 1,
+   "volume_cm3": 8.4,
+   "size_mm": [
+    109.9,
+    111.0,
+    4.6
    ]
   }
  },
@@ -90,8 +100,8 @@
   "mic O-ring to the LED beside it": 0.31,
   "mic O-ring: how far it hangs out past the board's edge (the bracket's tab is under that part)": 2.06,
   "mic O-ring: room round the mic's corners inside it": 0.11,
-  "bracket's tabs to the board's edge": 0.2,
-  "bracket to the lid": 0.6,
+  "bracket's tabs to the board's edge": 0.8,
+  "bracket to the lid": 0.49,
   "bracket to the upper body": 3.5,
   "bracket to the hat's tallest part": 2.2,
   "button cap to the lid, all round": 0.25,
@@ -99,27 +109,29 @@
   "button cap's foot to the mic board under it": 2.0,
   "flex cable socket (2 mm tall assumed) to lid": 3.4,
   "hat's tallest part to the mic board": 5.6,
-  "mic board screws to the light ring's groove": 1.2,
+  "lock ring to the lid, apart from where they press together": 0.7,
+  "lock ring to the upper body": 3.4,
+  "lid's hooks to the upper body": 3.54,
+  "lid's hooks to the pi's tallest socket": 1.3,
+  "lock ring to the hat": 6.02,
   "mic board to the pins on the posts (it rests on the O-rings, not on these)": 0.4,
   "O-ring: how much it is squeezed, percent": 22,
   "O-ring: how much it is stretched over its pin, percent": 8,
-  "M2.5 x 8 screw: thread in the post": 4.0,
-  "wall of the pin round the screw hole": 0.65,
   "hat to upper body": 1.5,
   "usb-c plug to upper body": 1.1,
   "hdmi plug to upper body": 1.14,
   "network plug to upper body": 2.5,
   "speaker magnet to the floor above": 19.0,
   "speaker basket to the hole in the baffle, bosses, walls": 1.25,
-  "speaker basket to port tube": 10.0,
-  "speaker frame to the port's mouth": 5.25,
-  "port tube to the room's wall": 2.55,
   "speaker frame to the feet": 4.75,
   "sealing rim around the baffle hole, narrowest": 2.5,
   "speaker screw hole to the edge of the baffle hole": 5.15,
   "speaker cone to deflector tip": 7.5,
-  "port top to the floor above": 12.0,
-  "leds to lid": 0.51
+  "leds to lid": 0.51,
+  "speaker basket to port tube": 10.0,
+  "speaker frame to the port's mouth": 5.25,
+  "port tube to the room's wall": 2.55,
+  "port top to the floor above": 12.0
  },
  "mic_channel": {
   "room_mm3": 19.9,
@@ -146,7 +158,8 @@
   "spk_front": 2.5,
   "spk_rear": 30.0,
   "spk_magnet_d": 28.5,
-  "spk_rot": 45.0
+  "spk_rot": 45.0,
+  "spk_corner": 7.0
  },
  "speaker_screw_holes_xy": [
   [
