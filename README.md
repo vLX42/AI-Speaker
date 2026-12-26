@@ -71,6 +71,9 @@ assembly order: [case/README.md](case/README.md).
   finds playlists, albums, artists and songs, starts them, skips, pauses and sets the volume.
   It can also play on its own speaker, with an equaliser measured with its own mics.
   Works with more than one Spotify account in the house.
+  A song you ask for is looked up in the last 5000 songs played on the speaker first, so you get the version you had last time. The list
+  stays on the Pi (`~/jarvis/spotify_history.json`). Connect each person's Spotify account on the settings page (`/spotify`, official login,
+  read only) and what they play on their phone counts too: their last 50 songs every half hour, and their most played songs once a day. After a restart the account that was connected last is logged in again.
 - **Guesses who is talking** from the pitch of the voice, and picks that person's playlists.
 - **Asks before it takes over the receiver.** If music starts while the receiver is off or on the TV
   input, it asks if it should switch, and then if the TV should be turned off.

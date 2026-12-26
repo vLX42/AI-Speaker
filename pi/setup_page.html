@@ -51,6 +51,13 @@ button:hover { background: #000; }
 #ready > p { color: var(--soft); }
 .names { display: flex; flex-wrap: wrap; gap: .75rem; margin: 1.25rem 0 3rem; }
 .who { flex: 1 1 9rem; font-size: 1.25rem; padding: 1.1rem 1.5rem; }
+.person { display: flex; align-items: center; gap: 1rem; margin-top: 1rem; }
+.person .who { flex: 0 1 14rem; text-align: center; font-weight: 600; color: #fff; background: var(--case); border-radius: 999px; text-decoration: none; }
+.person .who:hover { background: #000; }
+.person .state { flex: 1; text-align: left; }
+.person .test { margin: 0; }
+.after { margin-top: 1.125rem; }
+.copy { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 1rem; background: var(--paper); border-radius: 6px; padding: .6rem .75rem; margin: .75rem 0; overflow-wrap: anywhere; user-select: all; }
 #ready #told { min-height: 1.5em; color: var(--go); font-weight: 600; }
 #ready #told[data-state=bad] { color: var(--stop); }
 #running { text-align: center; }

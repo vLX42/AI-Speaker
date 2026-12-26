@@ -6,6 +6,8 @@ it? Delete ~/jarvis/setup_password.json and choose a new one. It is plain http, 
 
 /record is for everybody in the house and asks for no password: it records people saying "Jarvis" (takes.py), for training
 the wake word. It can start and stop a recording on the Pi, but not play, fetch or delete one.
+
+/spotify connects the Spotify account of each person (spotify_login.py), so Jarvis knows what they usually listen to.
 """
 import base64
 import hashlib
@@ -26,6 +28,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import spotify_login
 import takes
 
 HOME = os.path.expanduser(os.environ.get("JARVIS_HOME", "~/jarvis"))
@@ -210,6 +213,84 @@ def take_state():
     return {**now, "age": age}
 
 
+# ---- Spotify accounts
+
+waiting = {}                                                   # state -> (who, when): logins that were started here
+
+
+def spotify_accounts():
+    """name -> Spotify id, for everybody in the house. The id is None when it is not known yet."""
+    try:
+        return json.load(open(os.path.join(HOME, "spotify.json"), encoding="utf-8")).get("accounts") or dict.fromkeys(people())
+    except (OSError, ValueError):
+        return dict.fromkeys(people())
+
+
+def shown(name):
+    return name[:1].upper() + name[1:]
+
+
+def spotify_page(message="", error=False):
+    e, env, connected = html.escape, read_env(), spotify_login.connections()
+    note = f'<p class="note{" error" if error else ""}" role="{"alert" if error else "status"}">{e(message)}</p>' if message else ""
+    back = '<p class="other"><a href="/">Back to settings</a></p>'
+    if not env.get("SPOTIFY_CLIENT_ID") or not env.get("SPOTIFY_CLIENT_SECRET"):
+        return '<h2>Connect Spotify</h2><p class="note">Fill in Spotify\'s Client ID and Client secret in the settings first.</p>' + back
+    rows = []
+    for name in spotify_accounts():
+        now = connected.get(name)
+        state, text = (("", "Not connected") if not now else ("bad", "Connect again") if now.get("problem")
+                       else ("ok", "Connected"))
+        off = (f'<form method="post" action="/spotify"><input type="hidden" name="off" value="{e(name)}">'
+               f'<button class="test">Disconnect</button></form>' if now else "")
+        rows.append(f'<div class="person"><a class="who" href="/spotify/login?who={urllib.parse.quote(name)}" target="_blank" '
+                    f'rel="noopener">{e(shown(name))}</a><p class="state" data-state="{state}">{text}</p>{off}</div>')
+    top = (f'{note}<section><h2>Connect Spotify</h2><p>Then Jarvis knows the songs you play, also on your phone, and picks the version '
+           'you like. He sees your last and your most played songs, nothing else.</p></section>')
+    once = ('<section><h2>Only the first time</h2><p>In <a href="https://developer.spotify.com/dashboard" target="_blank" '
+            'rel="noreferrer noopener">Spotify\'s dashboard</a>, open your app and its settings. Add this under Redirect URIs, exactly '
+            f'like this:</p><p class="copy">{spotify_login.REDIRECT}</p><p>Then add everybody else in the house under User Management, '
+            'with their name and the email of their Spotify account.</p></section>')
+    steps = (f'<section><h2>1. Press your name and log in</h2><p>If Spotify shows the other person, choose "Not you?" there.</p>'
+             f'{"".join(rows)}</section>'
+             '<section><h2>2. Copy the address back</h2><p>After you agree, you get a page that does not load. That is how it should be. '
+             'Copy its whole address, it starts with 127.0.0.1, and paste it here.</p>'
+             '<form method="post" action="/spotify"><div class="field"><label for="address">The address</label>'
+             '<input id="address" name="address" type="text" required autocomplete="off" autocapitalize="off" spellcheck="false"></div>'
+             '<button class="after">Connect</button></form></section>')
+    return top + (steps + once if connected else once + steps) + back
+
+
+def spotify_connect(address):
+    """The address from the page that did not load. Returns (message, is it an error)."""
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(address.strip()).query)
+    one = lambda n: query.get(n, [""])[0]
+    who, when = waiting.get(one("state"), (None, 0))
+    if not one("state") or not (one("code") or one("error")):
+        return "That is not the whole address. Copy all of it, it has \"code=\" in it.", True
+    if not who or time.monotonic() - when > 3600:
+        return "That address is from an earlier try. Press your name again.", True
+    if one("error"):
+        return "Spotify was told no. Press your name again and choose Agree.", True
+    waiting.pop(one("state"))
+    env, accounts = read_env(), spotify_accounts()
+    try:
+        _, songs = spotify_login.connect(env.get("SPOTIFY_CLIENT_ID", ""), env.get("SPOTIFY_CLIENT_SECRET", ""), who, one("code"),
+                                         accounts.get(who))
+    except spotify_login.Refused as no:
+        if no.args[0] == "other":
+            other = next((shown(n) for n, user in accounts.items() if user == no.args[1]), "somebody else")
+            return (f"Spotify was logged in as {other}, not {shown(who)}. Press {shown(who)} again and choose \"Not you?\" on "
+                    "Spotify's page."), True
+        said = f" Spotify said: {no.args[1]}" if len(no.args) > 1 else ""
+        return {"code": "Spotify did not accept that address. Press your name again and use the new one.",
+                "not added": f"Spotify does not let {shown(who)} in yet. Add {shown(who)} under User Management in the dashboard, "
+                             "then press the name again."}.get(no.args[0], "Spotify did not answer properly. Try again in a minute.") + said, True
+    except (OSError, ValueError, KeyError):
+        return "No answer from Spotify. Is the Pi online?", True
+    return f"{shown(who)} is connected." + (f" The last song was {songs[-1]['name']}." if songs else ""), False
+
+
 # ---- who may come in
 
 class Door:
@@ -293,7 +374,8 @@ def settings_form(message="", error=False, typed=None):
         link = f'<a href="{e(url)}" target="_blank" rel="noreferrer noopener">{e(where)}</a>' if url else e(where)
         parts.append(f'<section data-group="{gid}"><header><h2>{e(title)}</h2><p class="state" aria-live="polite">Checking</p></header>'
                      f'<p>{e(what)} {link}.</p>' + "".join(field(*f, env, typed) for f in fields)
-                     + f'<button type="button" class="test">Test {e(title.lower().replace("spotify", "Spotify"))}</button></section>')
+                     + f'<button type="button" class="test">Test {e(title.lower().replace("spotify", "Spotify"))}</button>'
+                     + ('<p class="other"><a href="/spotify">Connect your Spotify accounts</a></p>' if gid == "spotify" else "") + "</section>")
     others = [n for n in env if n not in KNOWN]
     if others:
         parts.append('<section><header><h2>Other settings</h2></header><p>Also in the file, not used by the parts above.</p>'
@@ -365,8 +447,27 @@ class Handler(BaseHTTPRequestHandler):
             return self.page(record_page(), inside="record")
         if path == "/record/state":
             return self.send(200, json.dumps({**take_state(), "talking": jarvis.talking()}), "application/json")
+        if path == "/spotify" and "state=" in self.path:       # straight from Spotify, when 127.0.0.1:8080 leads here (ssh -L).
+            message, error = spotify_connect(self.path)        # The browser sends no cookie then; the state is the ticket
+            return self.page(f'<h2>{"Not connected" if error else "Done"}</h2><p class="note{" error" if error else ""}">'
+                             f'{html.escape(message)}</p><p class="other"><a href="/spotify">Back to the Spotify page</a></p>',
+                             400 if error else 200, inside="spotify")
+        if path == "/spotify" and not self.signed_in():
+            return self.go_home()
         if not self.signed_in():
             return self.send(403, "Sign in first.")
+        if path == "/spotify":
+            return self.page(spotify_page(), inside="spotify")
+        if path == "/spotify/login":
+            who = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("who", [""])[0]
+            client = read_env().get("SPOTIFY_CLIENT_ID")
+            if who not in spotify_accounts() or not client:
+                return self.send(404, "There is nothing here.")
+            for old in [k for k, (_, t) in waiting.copy().items() if time.monotonic() - t > 3600]:
+                waiting.pop(old, None)
+            state = secrets.token_urlsafe(24)
+            waiting[state] = who, time.monotonic()
+            return self.send(303, "", headers=(("Location", spotify_login.login_url(client, state)),))
         if path == "/jarvis":
             return self.send(200, json.dumps({"state": jarvis.state()}), "application/json")
         if path.startswith("/check/") and path[7:] in {g[0] for g in GROUPS}:
@@ -412,6 +513,14 @@ class Handler(BaseHTTPRequestHandler):
                 env[name] = value or env.get(name, "")
             state, text = check(self.path[7:], env)
             return self.send(200, json.dumps({"state": state, "text": text}), "application/json")
+        if self.path == "/spotify":
+            if one("off"):
+                with spotify_login.changing() as data:
+                    gone = data.pop(one("off"), None)
+                return self.page(spotify_page(f"{shown(one('off'))} is disconnected. The songs he already knew are kept." if gone else ""),
+                                 inside="spotify")
+            message, error = spotify_connect(one("address"))
+            return self.page(spotify_page(message, error), 400 if error else 200, inside="spotify")
         if self.path != "/save":
             return self.send(404, "There is nothing here.")
         env, changes, typed = read_env(), {}, {}

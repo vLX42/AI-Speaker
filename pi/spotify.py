@@ -5,6 +5,9 @@ and its HTTP API does the playing: start anything by its Spotify URI, pause, ski
 and set the volume (which the receiver-volume bridge passes on to the Pioneer).
 
 Where the music is looked up:
+0. A song: the last 5000 songs played on this speaker, own account first. People ask for the same songs again, and this
+   finds the version they had last time. It is written down here (~/jarvis/spotify_history.json) while the music plays.
+   Whoever connected their account on the settings page (spotify_login.py) also has what they heard on their phone in it.
 1. The library of the account that is active on the player: playlists, saved albums,
    followed artists, Liked Songs. No Spotify developer app and no extra login.
 2. All of Spotify, through Spotify's official Web API search. This needs the user's own
@@ -27,6 +30,7 @@ account without a name has been seen, the most recent of those instead).
 """
 import base64
 import difflib
+import functools
 import json
 import os
 import re
@@ -37,8 +41,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import spotify_login
+
 SETTINGS = "~/jarvis/spotify.json"
 CACHE = "~/jarvis/spotify_cache.json"
+HISTORY = "~/jarvis/spotify_history.json"
+REMEMBER = 5000         # songs per account
 DEFAULTS = {"speaker": "http://127.0.0.1:3678", "accounts": {},
             "default": None, "market": "DK",
             "spotify_api": "https://api.spotify.com", "spotify_accounts": "https://accounts.spotify.com"}
@@ -65,7 +73,8 @@ DECLARATIONS = [
     {
         "name": "play_music",
         "description": "Find music and start playing it on the living-room speaker: a playlist, album, artist or song. "
-                       "It looks in the user's own Spotify library first, then in all of Spotify. Pass what you heard, "
+                       "It looks in the songs they played lately and in their own Spotify library first, then in all of "
+                       "Spotify. Say kind track when they ask for a song, and put the artist in the query if they said it. Pass what you heard, "
                        "matching is fuzzy. If nothing matches clearly, nothing is played and you get candidates plus the "
                        "names of the user's own playlists: pick the one that fits what they meant (for example a "
                        "Christmas playlist for 'julemusik') and call this again with that exact name, or ask the user.",
@@ -108,6 +117,7 @@ DECLARATIONS = [
 ]
 
 
+@functools.lru_cache(maxsize=50000)
 def norm(text):
     """Lower case, Danish letters and accents folded, punctuation dropped: 'Søndags-Hygge!' -> 'sondags hygge'."""
     text = text.casefold().replace("æ", "ae").replace("ø", "o").replace("å", "a")
@@ -139,8 +149,28 @@ def match_score(query, name):
     return max(whole, 0.92 * covered * (0.85 + 0.15 * min(1.0, len(a) / len(b))))
 
 
+def song_score(query, song):
+    """0..1, strict: is this the song they said? 'Thunderstruck' and 'AC/DC Thunderstruck' are, 'Hallelujah Leonard Cohen'
+    is not when the one we know is by somebody else."""
+    said = f" {norm(query)} "
+    for artist in sorted(map(norm, song["by"]), key=len, reverse=True):
+        if artist and f" {artist} " in said and said.strip() != artist:
+            said = said.replace(f" {artist} ", " ", 1)
+    said = re.sub(r"^(af|by|med|the) | (af|by|med|with)$", "", said.strip())
+    if not said:
+        return 0.0
+    whole = norm(song["name"])
+    short = norm(re.split(r" - | \(| \[", song["name"])[0])  # without "2012 Remaster" and "(feat. ...)"
+    best = 0.0
+    for name in {whole, short} - {""}:
+        m = difflib.SequenceMatcher(None, said, re.sub("^the ", "", name))
+        if m.real_quick_ratio() >= 0.8 and m.quick_ratio() >= 0.8:     # most songs are nowhere near: do not compare those in full
+            best = max(best, m.ratio())
+    return best
+
+
 class Spotify:
-    def __init__(self, settings=SETTINGS, cache=CACHE):
+    def __init__(self, settings=SETTINGS, cache=CACHE, history=HISTORY):
         self.cfg = dict(DEFAULTS)
         try:
             self.cfg.update(json.load(open(os.path.expanduser(settings))))
@@ -151,6 +181,12 @@ class Spotify:
             self.cache = json.load(open(self.cache_path))
         except (OSError, ValueError):
             self.cache = {}
+        self.history_path = os.path.expanduser(history)
+        try:
+            self.history = json.load(open(self.history_path))   # {username: [the song played last, the one before, ...]}
+        except (OSError, ValueError):
+            self.history = {}
+        self.history_lock = threading.Lock()
         self.lock = threading.Lock()
         self.web_token, self.web_token_until = None, 0.0
         self.vol_lock = threading.Lock()
@@ -170,6 +206,95 @@ class Spotify:
                     pass                                   # player off or unreachable: try again next round
                 time.sleep(every)
         threading.Thread(target=loop, daemon=True).start()
+        threading.Thread(target=self.write_down, daemon=True).start()
+        threading.Thread(target=self.follow_accounts, daemon=True).start()
+
+    # ---- the songs played lately
+
+    def write_down(self, every=20):
+        """Look now and then what is playing. A song that is skipped at once is mostly missed, which is right."""
+        last = None
+        while True:
+            try:
+                st = self.status() or {}
+                track = st.get("track") or {}
+                now = (st.get("username"), track.get("uri"))
+                if all(now) and not st.get("paused") and not st.get("stopped") and now != last:
+                    self.remember(now[0], track["uri"], track["name"], track.get("artist_names") or [])
+                    last = now
+            except Exception:
+                pass                                       # the music matters more than the list
+            time.sleep(every)
+
+    def follow_accounts(self, every=1800, tops=86400):
+        """What the connected people heard, on any device. Every half hour: Spotify only tells the last 50 songs."""
+        looked, tops_at = {}, {}                           # (name, connected since) -> when
+        while True:
+            for name, person in spotify_login.connections().items():
+                key, now = (name, person["since"]), time.time()
+                if now - looked.get(key, 0) < every:
+                    continue
+                looked[key] = now
+                try:
+                    due = now - tops_at.get(key, 0) > tops
+                    if self.fetch_account(name, person["user"], due) and due:
+                        tops_at[key] = now
+                except Exception as e:                     # Spotify away, or no internet: again in five minutes
+                    looked[key] = now - every + 300
+                    where = urllib.parse.urlsplit(getattr(e, "url", None) or "").path
+                    print(f"Spotify history of {name}: {type(e).__name__} {getattr(e, 'code', '')} {where}", flush=True)
+            time.sleep(min(every, 30))
+
+    def fetch_account(self, name, user, tops=True):
+        access = spotify_login.access(os.environ.get("SPOTIFY_CLIENT_ID", ""), os.environ.get("SPOTIFY_CLIENT_SECRET", ""), name)
+        if not access:
+            return False
+        for s in spotify_login.recent(access):
+            self.remember(user, s["uri"], s["name"], s["by"], s["at"], save=False)
+        self.save_history(user)
+        if tops:
+            often = {}
+            for s in spotify_login.most_played(access):    # number one counts as 20 plays, number 100 as none
+                if 20 - s["rank"] // 5 > often.get(s["uri"], (0,))[0]:
+                    often[s["uri"]] = 20 - s["rank"] // 5, s
+            with self.history_lock:
+                songs = {s["uri"]: s for s in self.history.get(user) or []}
+                for uri, (_, s) in often.items():
+                    songs.setdefault(uri, {"uri": uri, "name": s["name"], "by": s["by"], "plays": 0, "last": 0})
+                self.history[user] = [dict(s, often=often.get(uri, (0,))[0]) for uri, s in songs.items()]
+            self.save_history(user)
+        return True
+
+    def remember(self, user, uri, name, by, at=None, save=True):
+        """at: when it was played, for songs from the account's own list. The same play is in there and was seen here, so
+        one that is not clearly later than the last time we know of is not counted again."""
+        if not uri.startswith("spotify:track:"):
+            return
+        with self.history_lock:
+            songs = self.history.get(user) or []
+            old = next((s for s in songs if s["uri"] == uri), {"plays": 0, "last": 0})
+            if at and at < old["last"] + 900:
+                return
+            song = dict(old, uri=uri, name=name, by=list(by), plays=old["plays"] + 1, last=int(at or time.time()))
+            self.history[user] = [song] + [s for s in songs if s["uri"] != uri]
+        if save:
+            self.save_history(user)
+
+    def save_history(self, user):
+        with self.history_lock:
+            self.history[user] = sorted(self.history.get(user) or [], key=lambda s: -s["last"])[:REMEMBER]
+            fd = os.open(self.history_path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                json.dump(self.history, f, ensure_ascii=False)
+            os.replace(self.history_path + ".tmp", self.history_path)
+
+    def played_before(self, user, query, limit=1):
+        """The songs in this account's list that are the one they said: closest name first, then the one played most,
+        then the plain one before a remix."""
+        songs = self.history.get(user) or []
+        hits = [(round(song_score(query, s), 1), s["plays"] + s.get("often", 0), " - " not in s["name"], s["last"], i) for i, s in enumerate(songs)]
+        return [{"kind": "track", "name": songs[i]["name"], "uri": songs[i]["uri"], "by": ", ".join(songs[i]["by"])}
+                for score, _, _, _, i in sorted(hits, reverse=True)[:limit] if score >= 0.9]
 
     # ---- player API
 
@@ -363,6 +488,8 @@ class Spotify:
             return {"error": f"The {label} account's library is not saved yet. It has to be the active account "
                              f"on the speaker once: pick this speaker in that account's Spotify app."}
         out = {"account": label, "library": [self.brief(p) for p in hits]}
+        if known := self.played_before(user, query, 3) if kind in (None, "track") else []:
+            out["played_lately"] = [self.brief(p) for p in known]
         if not hits or hits[0]["score"] < 0.75:
             out["own_playlists"] = self.own_playlists(user)
             if not norm(account or ""):                    # no account asked for: show the household's other library too
@@ -405,6 +532,10 @@ class Spotify:
         if user is None:
             return {"error": label}
         hits = hits or []
+        if kind == "track" or kind is None and not (hits and norm(hits[0]["name"]) == norm(query)):
+            for who in [user] + ([] if norm(account or "") else [u for u, _ in self.others(user)]):
+                if known := self.played_before(who, query):
+                    return self.start(known[0], "songs played lately", shuffle)
         if self.clear(query, hits):
             return self.start(hits[0], f"the {label} library", shuffle)
         elsewhere = {}
