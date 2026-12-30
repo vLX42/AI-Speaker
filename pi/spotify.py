@@ -29,9 +29,11 @@ no account is named; null means whoever is using Spotify on the speaker right no
 account without a name has been seen, the most recent of those instead).
 """
 import base64
+import collections
 import difflib
 import functools
 import json
+import math
 import os
 import re
 import threading
@@ -40,6 +42,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 import spotify_login
 
@@ -61,9 +64,10 @@ def account_names(settings=SETTINGS):
         return list(DEFAULTS["accounts"])
 KINDS = ["playlist", "album", "artist", "track"]
 
-_KIND = {"type": "STRING", "enum": KINDS + ["liked"],
-         "description": "What the user asked for, when their wording tells you: playlist, album, artist, track, or "
-                        "liked for their Liked Songs. Leave empty when unsure."}
+_KIND = {"type": "STRING", "enum": KINDS + ["mood", "liked"],
+         "description": "What the user asked for, when their wording tells you: playlist, album, artist, track, "
+                        "liked for their Liked Songs, or mood when they describe music without naming any: a feeling, genre, "
+                        "decade, tempo or occasion. Leave empty when unsure."}
 _ACCOUNT = {"type": "STRING", "description": "Whose library to look in first. Leave empty and the library of the person "
                                              "speaking is used (recognised by voice), or else of whoever is using "
                                              "Spotify on the speaker. "
@@ -74,7 +78,10 @@ DECLARATIONS = [
         "name": "play_music",
         "description": "Find music and start playing it on the living-room speaker: a playlist, album, artist or song. "
                        "It looks in the songs they played lately and in their own Spotify library first, then in all of "
-                       "Spotify. Say kind track when they ask for a song, and put the artist in the query if they said it. Pass what you heard, "
+                       "Spotify. Say kind track when they ask for a song, and put the artist in the query if they said it. For kind mood the "
+                       "query is two to four English words that such a playlist would be called: 'feel good hits' for 'noget glad "
+                       "musik'. Danish words only for Danish music. If they did not like the song you started, look in "
+                       "other_versions. Pass what you heard, "
                        "matching is fuzzy. If nothing matches clearly, nothing is played and you get candidates plus the "
                        "names of the user's own playlists: pick the one that fits what they meant (for example a "
                        "Christmas playlist for 'julemusik') and call this again with that exact name, or ask the user.",
@@ -115,6 +122,13 @@ DECLARATIONS = [
         "description": "What is playing on the living-room speaker right now, and the current volume.",
     },
 ]
+
+
+# what is added to a song's name when it is not the one people mean
+VERSION = re.compile(r"\b(live|acoustic|akustisk|demo|remix|mix|karaoke|originally performed|made famous|tribute|cover|instrumental|"
+                     r"afro house|sped up|slowed|nightcore|lullaby|8d)\b", re.I)
+PLAIN = {"music", "musik", "playlist", "songs", "song", "hits", "mix", "the", "og", "and"}      # says nothing about the mood
+CHRISTMAS = re.compile(r"\bjul|christmas|x-?mas|weihnacht|holiday", re.I)
 
 
 @functools.lru_cache(maxsize=50000)
@@ -169,12 +183,29 @@ def song_score(query, song):
     return best
 
 
+def version_score(query, song):
+    """song_score(), also when they said which version: "Hallelujah live"."""
+    return max(song_score(query, song), song_score(VERSION.sub(" ", query), song))
+
+
 def is_song(query, song):
     """Is this search result what they asked for? Spotify's search always returns something. The artist may be misheard:
     'Hello Adell' and 'Lamb Bee Line' are close enough to name and artist together."""
     said, name, by = norm(query), norm(song["name"]), norm(" ".join(song["by"]))
-    return song_score(query, song) >= 0.85 or any(
+    return version_score(query, song) >= 0.85 or any(
         difflib.SequenceMatcher(None, said, both).ratio() >= 0.9 for both in (f"{name} {by}", f"{by} {name}"))
+
+
+def best_first(query, songs):
+    """The right name first, then the version they asked for (the plain one, unless they said live or remix), then the best known."""
+    extra = lambda p: " ".join(re.split(r" - | \(| \[", p["name"])[1:])
+    # "Live and Let Die" is a name, "Hallelujah live" is a wish
+    special = VERSION.search(query) and not any(song_score(query, {"name": p["name"], "by": p["artists"]}) >= 0.95 for p in songs if not extra(p))
+
+    def rank(p):
+        return (round(version_score(query, {"name": p["name"], "by": p["artists"]}), 1),
+                bool(VERSION.search(extra(p))) == bool(special), p.get("popularity") or 0)
+    return sorted(songs, key=rank, reverse=True)
 
 
 class Spotify:
@@ -198,6 +229,7 @@ class Spotify:
         self.lock = threading.Lock()
         self.web_token, self.web_token_until = None, 0.0
         self.vol_lock = threading.Lock()
+        self.moods = collections.deque(maxlen=5)           # the playlists that were started for a mood, not to repeat them
         self.speaker = None                                # who is talking to Jarvis right now, when the voice tells
         self.duck_now = threading.Event()                  # set when a conversation starts
         self.on_the_way = None                             # where a fade was going when a conversation cut it short
@@ -296,11 +328,13 @@ class Spotify:
                 json.dump(self.history, f, ensure_ascii=False)
             os.replace(self.history_path + ".tmp", self.history_path)
 
-    def played_before(self, user, query, limit=1):
+    def played_before(self, user, query, limit=1, loved=False):
         """The songs in this account's list that are the one they said: closest name first, then the one played most,
-        then the plain one before a remix."""
+        then the plain one before a remix. loved: only those on Spotify's list of what they play most. A play alone says
+        little: a wrong version that Jarvis started is in the list too, and then won every time after that."""
         songs = self.history.get(user) or []
-        hits = [(round(song_score(query, s), 1), s["plays"] + s.get("often", 0), " - " not in s["name"], s["last"], i) for i, s in enumerate(songs)]
+        hits = [(round(song_score(query, s), 1), s["plays"] + s.get("often", 0), " - " not in s["name"], s["last"], i) for i, s in enumerate(songs)
+                if s.get("often") or not loved]
         return [{"kind": "track", "name": songs[i]["name"], "uri": songs[i]["uri"], "by": ", ".join(songs[i]["by"])}
                 for score, _, _, _, i in sorted(hits, reverse=True)[:limit] if score >= 0.9]
 
@@ -455,7 +489,7 @@ class Spotify:
 
     # ---- all of Spotify, through the official Web API with the user's own developer app
 
-    def catalog(self, query, kinds=None, limit=5):
+    def catalog(self, query, kinds=None, limit=5, offset=0):
         """Search all of Spotify. Returns hits per kind, or None when no developer app is set up."""
         cid, secret = os.environ.get("SPOTIFY_CLIENT_ID"), os.environ.get("SPOTIFY_CLIENT_SECRET")
         if not cid or not secret:
@@ -469,7 +503,7 @@ class Spotify:
             self.web_token, self.web_token_until = t["access_token"], time.time() + t.get("expires_in", 3600) - 60
         kinds = kinds or KINDS
         url = self.cfg["spotify_api"] + "/v1/search?" + urllib.parse.urlencode(
-            {"q": query, "type": ",".join(kinds), "market": self.cfg["market"], "limit": limit})
+            {"q": query, "type": ",".join(kinds), "market": self.cfg["market"], "limit": limit, "offset": offset})
         with urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": "Bearer " + self.web_token}), timeout=10) as r:
             data = json.load(r)
         hits = []
@@ -479,8 +513,46 @@ class Spotify:
                     continue
                 by = ", ".join(a["name"] for a in it.get("artists") or []) or ((it.get("owner") or {}).get("display_name") or "")
                 hits.append({"kind": kind, "name": it["name"], "uri": it["uri"], "by": by,
-                             "artists": [a["name"] for a in it.get("artists") or []]})
+                             "artists": [a["name"] for a in it.get("artists") or []], "popularity": it.get("popularity"),
+                             "tracks": (it.get("tracks") or {}).get("total") if kind == "playlist" else None,
+                             "about": it.get("description") or ""})
         return hits
+
+    def followers(self, item):
+        try:
+            url = f"{self.cfg['spotify_api']}/v1/playlists/{item['uri'].split(':')[-1]}?fields=followers.total"
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"Authorization": "Bearer " + self.web_token}), timeout=5) as r:
+                return json.load(r)["followers"]["total"]
+        except Exception:                                  # not worth stopping for
+            return 0
+
+    def play_mood(self, query, shuffle=None):
+        """A public playlist that fits: its words count most, then how many people follow it and how high Spotify put it."""
+        found = self.catalog(query, ["playlist"], limit=10)
+        if found is None:
+            return None
+        found += self.catalog(query, ["playlist"], limit=10, offset=10)    # half of them are holes: Spotify hides its own lists
+        xmas = bool(CHRISTMAS.search(query))
+        fits = [p for p in found if (p["tracks"] or 0) >= 25 and (xmas or not CHRISTMAS.search(p["name"] + " " + p["about"]))]
+        fits = [p for p in fits if p["uri"] not in self.moods] or fits
+        if not fits:
+            return {"played": False, "reason": "no public playlist fits: call play_music again with kind mood and other English words"}
+        words = [w for w in norm(query).split() if w not in PLAIN]
+
+        def fit(p):                                        # a word in the description says less than one in the name
+            has = lambda w, text: any(w == x or len(w) > 3 and word_score(w, x) >= 0.8 for x in norm(text).split())
+            return sum(1 if has(w, p["name"]) else 0.4 if has(w, p["about"]) else 0 for w in words) / max(1, len(words))
+        if words and max(map(fit, fits)) < 0.5:
+            return {"played": False, "reason": "no public playlist is called anything like that: call play_music once more with kind "
+                                               "mood and more common English words, like 'feel good hits'"}
+        best = sorted(((fit(p) - 0.03 * n, p) for n, p in enumerate(fits)), key=lambda x: -x[0])[:6]
+        with ThreadPoolExecutor(6) as pool:
+            fans = list(pool.map(lambda x: self.followers(x[1]), best))
+        pick = max(zip(best, fans), key=lambda x: x[0][0] + math.log10(x[1] + 1) / 12)[0][1]
+        out = self.start(pick, "public playlists on Spotify", True if shuffle is None else shuffle)
+        if out.get("played"):
+            self.moods.append(pick["uri"])
+        return out
 
     @staticmethod
     def brief(p):
@@ -536,6 +608,12 @@ class Spotify:
                 return {"played": False, "reason": "the speaker has no Spotify session"}
             liked = {"kind": "playlist", "name": "Liked Songs", "by": "", "uri": f"spotify:user:{st['username']}:collection"}
             return self.start(liked, "liked songs of the active account", shuffle)
+        if kind == "mood":
+            try:
+                if out := self.play_mood(query, shuffle):
+                    return out
+            except Exception as e:                         # Spotify's search is away: their own library may still do
+                print(f"mood search: {type(e).__name__}: {e}", flush=True)
         kind = kind if kind in KINDS else None
         user, label, hits = self.search(query, account, kind)
         if user is None:
@@ -543,7 +621,7 @@ class Spotify:
         hits = hits or []
         if kind == "track" or kind is None and not (hits and norm(hits[0]["name"]) == norm(query)):
             for who in [user] + ([] if norm(account or "") else [u for u, _ in self.others(user)]):
-                if known := self.played_before(who, query):
+                if known := self.played_before(who, query, loved=True):
                     return self.start(known[0], "songs played lately", shuffle)
         if self.clear(query, hits):
             return self.start(hits[0], f"the {label} library", shuffle)
@@ -559,7 +637,8 @@ class Spotify:
         except Exception as e:
             return {"played": False, "reason": f"Spotify search failed: {type(e).__name__}: {e}",
                     "candidates": [self.brief(p) for p in hits]}
-        songs = [p for p in found or [] if p["kind"] == "track"]
+        songs = best_first(query, [p for p in found or [] if p["kind"] == "track"])
+        found = found and songs + [p for p in found if p["kind"] != "track"]
         wrong = [p for p in songs if not is_song(query, {"name": p["name"], "by": p["artists"]})]
         found = found and [p for p in found if p not in wrong]
         if found:
@@ -571,13 +650,16 @@ class Spotify:
             close = lambda p: max(match_score(query, p["name"]), song_score(query, {"name": p["name"], "by": p["artists"]}) if p["kind"] == "track" else 0)
             pick = max(first.values(), key=lambda p: (round(close(p), 1), -order[p["kind"]]))
             if not wrong or pick["kind"] in ("track", "playlist") or match_score(query, pick["name"] + " " + pick["by"]) >= 0.7:
-                return self.start(pick, "Spotify search", shuffle)
+                out = self.start(pick, "Spotify search", shuffle)
+                if pick["kind"] == "track" and (more := {f"{p['name']} by {p['by']}": 1 for p in songs if p not in wrong and p["uri"] != pick["uri"]}):
+                    out["other_versions"] = list(more)[:4]
+                return out
         if wrong:
             return {"played": False, "candidates": [self.brief(p) for p in ([pick] if found else []) + wrong[:5]],
                     "reason": "Spotify found nothing by that name; the candidates are only what came closest. If you may have misheard "
                               "or misspelled it, call play_music once more with another spelling. Otherwise ask the user."}
         out = {"played": False, "candidates": [self.brief(p) for p in hits], "own_playlists": self.own_playlists(user),
-               "reason": "no clear match by name. Pick what fits the request from candidates or own_playlists (think of "
+               "reason": "no clear match by name. If they described a mood, call play_music with kind mood and English words. Else pick what fits the request from candidates or own_playlists (think of "
                          "other words for the same thing, also in English) and call play_music again with that exact "
                          "name, or ask the user."}
         if elsewhere:

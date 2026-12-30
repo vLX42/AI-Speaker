@@ -73,9 +73,9 @@ assembly order: [case/README.md](case/README.md). Make it airtight: one round of
 - **Music.** The Pi is also a Spotify speaker (go-librespot) with HDMI out to a receiver. Jarvis
   finds playlists, albums, artists and songs, starts them, skips, pauses and sets the volume.
   It can also play on its own speaker, with an equaliser measured with its own mics.
-  Works with more than one Spotify account in the house.
-  A song you ask for is looked up in the last 5000 songs played on the speaker first, so you get the version you had last time. The list
-  stays on the Pi (`~/jarvis/spotify_history.json`). Connect each person's Spotify account on the settings page (`/spotify`, official login,
+  Works with more than one Spotify account in the house. Ask for a mood ("noget glad musik") and he picks a popular public playlist,
+  not a song with that name. Ask for a song and he picks the version most people know, not a demo or a remix, unless your own version is among
+  your most played on Spotify. The last 5000 songs played on the speaker are remembered too. The list stays on the Pi (`~/jarvis/spotify_history.json`). Connect each person's Spotify account on the settings page (`/spotify`, official login,
   read only) and what they play on their phone counts too: their last 50 songs every half hour, and their most played songs once a day. After a restart the account that was connected last is logged in again.
 - **Guesses who is talking** from the pitch of the voice, and picks that person's playlists.
 - **Asks before it takes over the receiver.** If music starts while the receiver is off or on the TV
