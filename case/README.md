@@ -4,7 +4,7 @@ Round body, 150 mm wide and 121 mm tall, on four feet. The speaker screws on fro
 body, and fires down into a 23 mm gap over a cone that turns the sound outward. Its magnet goes up
 into a closed room with a tuned port. Pi and HAT sit in their own room above that. The mic board
 hangs under the lid, held by a ring that twists in, joined to the HAT by its flex cable only. A 15 mm cap
-in the lid, with a microphone on it, stands on the board's push button: press to talk.
+in the lid, with a microphone on it, stands on the board's push button: it turns the mics off and on.
 
 Pictures: `renders/` (front, back, section, exploded, top, under, lid_orings, bracket, bracket_under, lock), made with `render.py`.
 `renders/room.webp` is the living room picture: `render_room.py` renders the room once and the light of
@@ -213,7 +213,7 @@ The push button's height is a guess (2 mm). Taller than about 2.8 mm and the lid
 the time: `btn_h` up, or file a little off the cap's foot. Lower than 2 mm and the cap just sits a
 bit deeper.
 
-A press does the same as "Hey Jarvis": he listens. The button is on GPIO26, low while it is held down, and `assistant.py` watches it with
+A press turns the mics off, the next one turns them on again. The button is on GPIO26, low while it is held down, and `assistant.py` watches it with
 `gpiomon` (part of `gpiod`).
 
 ## The port
@@ -243,13 +243,12 @@ Went wrong, and changed:
   room. The upper body is now 4 mm taller, which gives 5.3 mm.
 - The seam leaked. Tape fixed it, and the new upper body has a groove for a proper seal.
 - **It gets warm.** The Pi ran at 64 C in open air and at 74 to 76 C in the case, doing nothing much, and it has slowed itself down from the
-  heat. The openings are not enough on their own, so put a heatsink on it.
+  heat. At 1000 MHz instead of 1500 it was only 4 degrees cooler and clearly harder to talk to, so don't. Try a low heatsink.
 
 Not yet:
 
 - The taller upper body, the silicone and the O-rings round its screws. Not printed or tried. The flex cable has to reach 4 mm further too.
-- A real press on the button. The software is tested with a spare pin standing in for it. Also how it feels, and whether its cap
-  rattles when the speaker plays.
+- Whether the button's cap rattles when the speaker plays. The button itself works.
 - If the lock ring turns too hard or too loosely, change `LK_T` by 0.2. The ten O-rings push back with roughly 100 N in all
   (calculated), which its six hooks have to hold.
 
