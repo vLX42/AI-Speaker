@@ -26,12 +26,10 @@ COMMON = set("hvad hvem hvor hvornår hvilke hvilken hvordan hvorfor jarvis snak
 
 DECLARATIONS = [{
     "name": "past_conversations",
-    "description": "Look up what was said and done in earlier conversations with the people here. Use it whenever the user asks "
-                   "what you talked about, what they asked or what you did or added before, or refers to something from an "
-                   "earlier conversation that you do not know about. Without arguments it gives the latest ones.",
+    "description": "Look up what was said and done in earlier conversations. Without arguments it gives the latest ones.",
     "parameters": {"type": "OBJECT", "properties": {
-        "day": {"type": "STRING", "description": "Only this day, as YYYY-MM-DD. Leave out when no day was mentioned"},
-        "about": {"type": "STRING", "description": "A few Danish words to look for, such as the subject or a name. Leave out for everything"},
+        "day": {"type": "STRING", "description": "Only this day, as YYYY-MM-DD, if one was mentioned"},
+        "about": {"type": "STRING", "description": "A few Danish words to look for, if any"},
     }},
 }]
 

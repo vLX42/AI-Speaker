@@ -15,8 +15,7 @@ import urllib.request
 DECLARATIONS = [
     {
         "name": "new_to_watch",
-        "description": "Films and TV series added to the home media server (Jellyfin) lately, newest first. Use it when "
-                       "the user asks if there is anything new to watch, any new films, or new episodes of their series.",
+        "description": "New films and episodes of series on the home media server (Jellyfin), newest first.",
         "parameters": {"type": "OBJECT", "properties": {
             "kind": {"type": "STRING", "enum": ["films", "series", "both"], "description": "What they asked about; default both"},
             "days": {"type": "INTEGER", "description": "How far back to look, in days; default 14"},

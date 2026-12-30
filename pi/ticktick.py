@@ -11,7 +11,8 @@ Settings (optional) in ~/jarvis/ticktick.json:
      "shopping": {"name": "Shopping", "project_id": "<id of that list>"}}
 "tools" is the list of tool names offered to the model; null offers all of them. TickTick has over
 60 tools and their definitions are sent with every conversation, so the default is a short list.
-"fields" keeps only the named fields of a large input object (by its name in the server's schema).
+"fields" keeps only the named fields of a large input object (by its name in the server's schema), and "texts" says in fewer words
+what a tool or a field is for. Both save money: all of it is paid for again every time Jarvis answers.
 "shopping" is the TickTick list that "indkøbslisten" means; without it the model looks the list up by name.
 """
 import json
@@ -28,7 +29,17 @@ TOOLS = "~/jarvis/ticktick_tools.json"
 DEFAULTS = {"url": "https://mcp.ticktick.com/", "max_result": 6000,
             "tools": ["list_projects", "get_project_with_undone_tasks", "create_task", "update_task", "complete_task",
                       "search_task", "list_undone_tasks_by_time_query"],
-            "fields": {"TaskInput": ["projectId", "title", "content", "dueDate", "isAllDay", "priority", "reminders", "repeatFlag"]},
+            "fields": {"TaskInput": ["projectId", "title", "content", "dueDate", "isAllDay", "priority", "reminders", "repeatFlag"],
+                       "TaskUpdateInput": ["projectId", "title", "content", "dueDate", "isAllDay", "priority", "reminders", "repeatFlag"]},
+            "texts": {"get_project_with_undone_tasks": "The open tasks in a list", "search_task": "Search tasks by keyword",
+                      "create_task": "Create a task", "update_task": "Change a task. Leave out what stays the same, null clears a field",
+                      "list_projects": "The user's lists", "complete_task": "Mark a task as completed",
+                      "list_undone_tasks_by_time_query": "Open tasks by time", "task": "", "title": "", "isAllDay": "",
+                      "projectId": "Id of the list. Left out, a new task goes to the inbox", "content": "Longer text",
+                      "dueDate": "With the Danish offset, like 2026-01-31T10:00:00+01:00 (+02:00 in summer)",
+                      "priority": "0 none, 1 low, 3 medium, 5 high",
+                      "reminders": "When asked to be reminded: TRIGGER:PT0S is at the due time, TRIGGER:-PT60M an hour before",
+                      "repeatFlag": "RRULE:FREQ=DAILY or RRULE:FREQ=WEEKLY;BYDAY=MO,WE"},
             "shopping": None}
 PROTOCOL = "2025-06-18"
 MAX_AGE = 6 * 3600      # seconds before the tool list is asked for again
@@ -38,7 +49,7 @@ class LoginNeeded(Exception):
     pass
 
 
-def slim(schema, defs, fields):
+def slim(schema, defs, fields, texts={}):
     """A tool's input schema made small for the model: references filled in, 'this or null' flattened,
     titles and defaults dropped, large objects cut down to the fields named in the settings."""
     if not isinstance(schema, dict):
@@ -51,19 +62,20 @@ def slim(schema, defs, fields):
     if len(options) == 1:
         schema = {**{k: v for k, v in schema.items() if k != "anyOf"}, **options[0]}
         if "$ref" in schema:
-            return slim(schema, defs, fields)
+            return slim(schema, defs, fields, texts)
     out = {}
     for k, v in schema.items():
-        if k in ("title", "default", "$defs", "$schema", "additionalProperties"):
+        if k in ("title", "default", "$defs", "$schema", "additionalProperties") or k == "description" and not v:
             continue
         if k == "properties":
-            out[k] = {name: slim(sub, defs, fields) for name, sub in v.items() if keep is None or name in keep}
+            out[k] = {name: slim({**sub, "description": texts[name]} if name in texts else sub, defs, fields, texts)
+                      for name, sub in v.items() if keep is None or name in keep}
         elif k == "required":
             out[k] = [name for name in v if keep is None or name in keep]
         elif k == "items":
-            out[k] = slim(v, defs, fields)
+            out[k] = slim(v, defs, fields, texts)
         elif k == "anyOf":
-            out[k] = [slim(o, defs, fields) for o in v]
+            out[k] = [slim(o, defs, fields, texts) for o in v]
         else:
             out[k] = v
     return out
@@ -247,12 +259,12 @@ class TickTick:
         """The server's tools in the shape the Gemini session wants."""
         if not self.ready:
             return []
-        out = []
+        out, texts = [], self.cfg.get("texts") or {}
         for t in self.offered():
-            d = {"name": t["name"], "description": ("TickTick: " + (t.get("description") or t.get("title") or t["name"]))[:1000]}
+            d = {"name": t["name"], "description": ("TickTick: " + (texts.get(t["name"]) or t.get("description") or t.get("title") or t["name"]))[:1000]}
             schema = t.get("inputSchema") or {}
             if schema.get("properties"):
-                d["parameters_json_schema"] = slim(schema, schema.get("$defs") or {}, self.cfg.get("fields") or {})
+                d["parameters_json_schema"] = slim(schema, schema.get("$defs") or {}, self.cfg.get("fields") or {}, texts)
             out.append(d)
         return out
 

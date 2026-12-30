@@ -65,26 +65,16 @@ def account_names(settings=SETTINGS):
 KINDS = ["playlist", "album", "artist", "track"]
 
 _KIND = {"type": "STRING", "enum": KINDS + ["mood", "liked"],
-         "description": "What the user asked for, when their wording tells you: playlist, album, artist, track, "
-                        "liked for their Liked Songs, or mood when they describe music without naming any: a feeling, genre, "
-                        "decade, tempo or occasion. Leave empty when unsure."}
-_ACCOUNT = {"type": "STRING", "description": "Whose library to look in first. Leave empty and the library of the person "
-                                             "speaking is used (recognised by voice), or else of whoever is using "
-                                             "Spotify on the speaker. "
-                                             "When the user says whose playlists they mean, use that person's "
-                                             "account name (the known names are in your instructions)."}
+         "description": "What they asked for, when the wording tells: liked is their Liked Songs, mood is a description without a "
+                        "name: a feeling, genre, decade, tempo or occasion. Leave empty when unsure."}
+_ACCOUNT = {"type": "STRING", "description": "Whose library, only when the user says whose playlists they mean. Empty is the one speaking"}
 DECLARATIONS = [
     {
         "name": "play_music",
-        "description": "Find music and start playing it on the living-room speaker: a playlist, album, artist or song. "
-                       "It looks in the songs they played lately and in their own Spotify library first, then in all of "
-                       "Spotify. Say kind track when they ask for a song, and put the artist in the query if they said it. For kind mood the "
-                       "query is two to four English words that such a playlist would be called: 'feel good hits' for 'noget glad "
-                       "musik'. Danish words only for Danish music. If they did not like the song you started, look in "
-                       "other_versions. Pass what you heard, "
-                       "matching is fuzzy. If nothing matches clearly, nothing is played and you get candidates plus the "
-                       "names of the user's own playlists: pick the one that fits what they meant (for example a "
-                       "Christmas playlist for 'julemusik') and call this again with that exact name, or ask the user.",
+        "description": "Find music and start playing it on the living-room speaker. Say kind track when they ask for a song, and "
+                       "put the artist in the query if they said it. For kind mood the query is two to four English words that such "
+                       "a playlist would be called: 'feel good hits' for 'noget glad musik'. Danish words only for Danish music. "
+                       "If nothing matches clearly, nothing is played and you get candidates and the names of their own playlists.",
         "parameters": {"type": "OBJECT", "required": ["query"], "properties": {
             "query": {"type": "STRING", "description": "Name of the playlist, album, artist or song, or a mood or genre"},
             "kind": _KIND, "account": _ACCOUNT,
@@ -93,8 +83,7 @@ DECLARATIONS = [
     },
     {
         "name": "find_music",
-        "description": "Search for music without playing anything: the user's library and, when available, all of "
-                       "Spotify. Also use it to tell the user which playlists they have.",
+        "description": "Search for music without playing it, or tell the user which playlists they have.",
         "parameters": {"type": "OBJECT", "required": ["query"], "properties": {
             "query": {"type": "STRING", "description": "Words to look for; empty string lists the user's own playlists"},
             "kind": _KIND, "account": _ACCOUNT,
@@ -109,8 +98,7 @@ DECLARATIONS = [
     },
     {
         "name": "set_volume",
-        "description": "Set the music volume on the living-room receiver. Give either level or change. It is heard at once, so "
-                       "answer with a word or two.",
+        "description": "Set the music volume. Give either level or change.",
         "parameters": {"type": "OBJECT", "properties": {
             "level": {"type": "INTEGER", "description": "Absolute volume, 0 to 100"},
             "change": {"type": "INTEGER", "description": "Relative change: 15 for louder (also 'a bit'), 25 for a lot louder, "

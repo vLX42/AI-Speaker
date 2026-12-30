@@ -10,9 +10,7 @@ import urllib.request
 DECLARATIONS = [
     {
         "name": "get_weather",
-        "description": "Weather now and the forecast for the next 7 days for a town or city. Use it for any question "
-                       "about weather, temperature, rain, wind, or what to wear. If the user names no place, use their "
-                       "home town from your memory; if you do not know it, ask where they live and remember it.",
+        "description": "Weather now and the forecast for the next 7 days for a town or city, also for what to wear.",
         "parameters": {"type": "OBJECT", "required": ["place"], "properties": {
             "place": {"type": "STRING", "description": "Town or city, e.g. 'Roskilde' or 'Paris'"},
             "day": {"type": "INTEGER", "description": "Also give 3-hourly detail for one day: 0 today, 1 tomorrow, up to 6"},

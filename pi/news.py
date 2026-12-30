@@ -18,11 +18,8 @@ TOPICS = [*FEEDS, "technology"]
 DECLARATIONS = [
     {
         "name": "get_news",
-        "description": "The latest news from DR and Ingeniøren (ing.dk, technology and engineering), newest first, with the "
-                       "time of each. Use it when the user "
-                       "asks for the news, a news briefing, or what is happening. For tech news, or when they say Ingeniøren "
-                       "or ing.dk, use the topic technology. Give at most five as a short briefing, "
-                       "one sentence each, and offer to say more about one. Leave out sport headlines.",
+        "description": "The latest news from DR and Ingeniøren (ing.dk), newest first. For tech news, or when they say "
+                       "Ingeniøren, use the topic technology.",
         "parameters": {"type": "OBJECT", "properties": {
             "topic": {"type": "STRING", "enum": TOPICS, "description": "Which news; default latest"},
         }},

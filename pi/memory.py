@@ -16,9 +16,7 @@ IN_PROMPT = 150         # newest notes that go into the prompt
 DECLARATIONS = [
     {
         "name": "remember",
-        "description": "Save a short note to long-term memory so it is known in every future conversation. Use it without "
-                       "being asked when you learn something lasting: a preference, a correction of something you got "
-                       "wrong, what a phrase means in this home, who someone is. One fact per note, with the person's "
+        "description": "Save a short note that is known in every future conversation. One fact per note, with the person's "
                        "name when it is about one person. Not for things that only matter right now.",
         "parameters": {"type": "OBJECT", "required": ["note"], "properties": {
             "note": {"type": "STRING", "description": "The fact, as one short sentence"},
@@ -26,7 +24,7 @@ DECLARATIONS = [
     },
     {
         "name": "forget",
-        "description": "Remove a note from long-term memory, when the user says it is wrong or no longer true.",
+        "description": "Remove a note from long-term memory.",
         "parameters": {"type": "OBJECT", "required": ["note"], "properties": {
             "note": {"type": "STRING", "description": "The note to remove, or a few words from it"},
         }},

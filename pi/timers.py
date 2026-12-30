@@ -17,10 +17,7 @@ KEEP_RUNG = 120         # seconds a rung timer is still mentioned to the model
 DECLARATIONS = [
     {
         "name": "set_timer",
-        "description": "Start a countdown timer that rings on the speaker when it runs out. Convert what the user "
-                       "said to seconds: 'ti minutter' is 600, 'halvanden time' is 5400. When the user only says what "
-                       "it is for ('a soft-boiled egg', 'the pasta', 'a power nap'), choose a sensible length yourself, "
-                       "put what it is for in name, and tell them the length you chose.",
+        "description": "Start a countdown timer that rings on the speaker. 'halvanden time' is 5400 seconds.",
         "parameters": {"type": "OBJECT", "required": ["seconds"], "properties": {
             "seconds": {"type": "INTEGER", "description": "Length of the timer in seconds"},
             "name": {"type": "STRING", "description": "What it is for, if the user said so, e.g. 'pasta'"},
@@ -28,8 +25,8 @@ DECLARATIONS = [
     },
     {
         "name": "set_alarm",
-        "description": "Set an alarm that rings on the speaker at a clock time. Without days_ahead it rings the next "
-                       "time the clock shows that time (today, or tomorrow if it has passed).",
+        "description": "Set an alarm that rings on the speaker at a clock time. Without days_ahead it is the next time the "
+                       "clock shows that.",
         "parameters": {"type": "OBJECT", "required": ["time"], "properties": {
             "time": {"type": "STRING", "description": "Clock time, 24 hours, as HH:MM, e.g. '07:15'"},
             "days_ahead": {"type": "INTEGER", "description": "0 today, 1 tomorrow, 2 the day after, and so on"},
@@ -38,11 +35,11 @@ DECLARATIONS = [
     },
     {
         "name": "list_timers",
-        "description": "The timers and alarms that are running, with the time left on each.",
+        "description": "The running timers and alarms, with the time left.",
     },
     {
         "name": "cancel_timer",
-        "description": "Cancel a timer or alarm. With one running, no name is needed. Use name 'all' to cancel every one.",
+        "description": "Cancel a timer or alarm. With one running, no name is needed.",
         "parameters": {"type": "OBJECT", "properties": {
             "name": {"type": "STRING", "description": "Its name, its length or time as the user says it, or 'all'"},
         }},

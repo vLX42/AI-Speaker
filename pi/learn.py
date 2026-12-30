@@ -104,7 +104,8 @@ def ask_model(talks, rules):
     client = genai.Client()                                # kept in a name: it closes its connection when it is dropped
     r = client.models.generate_content(
         model=MODEL, contents=f"HIS INSTRUCTIONS AND NOTES\n{rules}\n\nTODAY'S CONVERSATIONS\n" + "\n".join(talks)[-60000:],
-        config={"system_instruction": ASK, "response_mime_type": "application/json", "response_schema": ANSWER, "temperature": 0.2})
+        config={"system_instruction": ASK, "response_mime_type": "application/json", "response_schema": ANSWER, "temperature": 0.2,
+                "thinking_config": {"thinking_level": "low"}})     # as good, and thinking was most of the bill
     return json.loads(r.text), r.usage_metadata.total_token_count
 
 

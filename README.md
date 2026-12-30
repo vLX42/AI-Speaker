@@ -130,7 +130,8 @@ assembly order: [case/README.md](case/README.md). Make it airtight: one round of
    `pyopen-wakeword`, `google-genai` and `spidev`.
 3. Put your Gemini API key in `~/jarvis/.env` as `GEMINI_API_KEY=...`, or use the settings page below. That costs money per
    conversation. For me it was about 2.70 DKK for a day with 22 requests,
-   on the voice model before this one. `gemini-live-1` needs a paid key.
+   on the voice model before this one. `gemini-live-1` needs a paid key. A conversation on it is about 0.11 DKK, and more than half of that is his own
+   instructions and tool descriptions, sent again for every answer. So keep those short if you add something.
 4. Start it: `~/jarvis/venv/bin/python ~/jarvis/assistant.py --voice Charon --language da-DK --web-search`
 
 The built-in instructions are in Danish. Pass `--prompt-file` to use your own.

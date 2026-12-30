@@ -23,36 +23,32 @@ AGENT = {"User-Agent": "jarvis-speaker/1.0 (home voice assistant)"}
 DECLARATIONS = [
     {
         "name": "wikipedia",
-        "description": "Look a subject up in Wikipedia and get the opening of the best matching articles. Use it to check "
-                       "facts before you answer: people, places, history, science, dates, numbers, how something works. "
+        "description": "Look a subject up in Wikipedia: people, places, history, science, how something works. "
                        "Search with the name of the thing, not with the whole question.",
         "parameters": {"type": "OBJECT", "required": ["query"], "properties": {
             "query": {"type": "STRING", "description": "Name of the subject, e.g. 'Storebæltsbroen' or 'Marie Curie'"},
             "language": {"type": "STRING", "enum": ["en", "da"],
-                         "description": "en (default) has more and longer articles. Use da for Danish people, places and things."},
+                         "description": "en (default) has more. da for Danish people, places and things"},
         }},
     },
     {
         "name": "health_info",
-        "description": "Look up a health subject (an illness, a symptom, a treatment, a medicine) in MedlinePlus from the "
-                       "US National Library of Medicine. Use it for every health question instead of answering from "
-                       "memory. Search in English, then give a real, concrete answer from what it says.",
+        "description": "Look up a health subject (an illness, a symptom, a treatment, a medicine) in MedlinePlus.",
         "parameters": {"type": "OBJECT", "required": ["query"], "properties": {
             "query": {"type": "STRING", "description": "The subject in English, e.g. 'migraine' or 'ibuprofen'"},
         }},
     },
     {
         "name": "calculate",
-        "description": "Work out arithmetic exactly. Use it for anything beyond a trivial sum: percentages, unit "
-                       "conversions, prices, dates in days. Functions: sqrt, round, abs, min, max, log, sin, cos, tan; "
-                       "constants pi and e.",
+        "description": "Work out arithmetic exactly, for anything beyond a trivial sum. Functions: sqrt, round, abs, min, max, "
+                       "log, sin, cos, tan; constants pi and e.",
         "parameters": {"type": "OBJECT", "required": ["expression"], "properties": {
             "expression": {"type": "STRING", "description": "e.g. '1249 * 0.8' or 'sqrt(2) * 150'"},
         }},
     },
     {
         "name": "exchange_rate",
-        "description": "Convert an amount between currencies with the European Central Bank's latest daily rate.",
+        "description": "Convert an amount between currencies with today's rate.",
         "parameters": {"type": "OBJECT", "required": ["amount", "from_currency", "to_currency"], "properties": {
             "amount": {"type": "NUMBER"},
             "from_currency": {"type": "STRING", "description": "Three-letter code, e.g. 'EUR'"},
