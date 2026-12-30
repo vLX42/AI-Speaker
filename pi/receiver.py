@@ -114,7 +114,10 @@ class Receiver:
         return got
 
     def state(self):
-        got = self.talk("PWRQSTN", "SLIQSTN")
+        try:
+            got = self.talk("PWRQSTN", "SLIQSTN")
+        except OSError:                                    # off at the wall, or not on the network yet
+            got = {}
         if "PWR" not in got:
             return {"error": "the receiver did not answer"}
         code = got.get("SLI", "").upper()
@@ -158,7 +161,10 @@ class Receiver:
         if self.pause_music:
             self.pause_music()
         result = tv.on(app)
-        if not self.state().get("on"):                     # often the TV has switched it on already
+        now = self.state()
+        if "error" in now:                                 # the TV's own answer still counts
+            return {**result, "note": "the receiver does not answer, so the sound may come from the TV itself"}
+        if not now["on"]:                                  # often the TV has switched it on already
             self.talk("PWR01", wait=0.3)
             time.sleep(2.0)
         self.talk("SLI" + TV_INPUT, wait=0.3)

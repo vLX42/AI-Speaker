@@ -14,7 +14,8 @@ Without a key the wake word, direction and LEDs still work.
     ~/jarvis/venv/bin/python ~/jarvis/assistant.py --wav test.wav   # replay a recording, wake word only
 Keep it running after logout:
     setsid nohup ~/jarvis/venv/bin/python ~/jarvis/assistant.py >> ~/jarvis/assistant.log 2>&1 &
-Start a session without saying the wake word:  press the button on the mic board, or kill -USR1 $(cat /tmp/leds.pid)
+Mute the mics (purple light), or turn them on again:  press the button on the mic board, or kill -USR1 $(cat /tmp/leds.pid)
+Let him present himself, to film it:           kill -USR2 $(cat /tmp/leds.pid)      (the button stops him)
 Stop it:                                       kill $(cat /tmp/leds.pid)
 """
 import argparse
@@ -33,6 +34,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
+import history as history_tools
+import learn
 import lookup as lookup_tools
 import media as media_tools
 import nemlig as nemlig_tools
@@ -43,7 +46,7 @@ import spotify as spotify_tools
 import weather as weather_tools
 from nemlig import Nemlig
 from taste import Taste
-from takes import Takes
+from takes import Takes, keep_wake
 from timers import DECLARATIONS as TIMER_TOOLS
 from timers import Timers, chime
 from ticktick import TickTick
@@ -60,6 +63,9 @@ OUTPUT_RATE = 24000     # what the Live API sends back: 16-bit mono PCM
 # prompt says. The people here asked not to hear it, so that last line is cut from the audio before it is played.
 # What the model answers when it did what it was told and has nothing to add (see "Ordrer" in the prompt). Never played.
 DONE_WORD = "udført"
+# and this is for when it says so although the tool failed
+NOT_DONE = ("(Fra systemet, ikke fra brugeren: det lykkedes IKKE. Fejlen var: {}. Sig det til brugeren i én kort sætning på dansk, "
+            "og ikke andet. Kald ikke flere værktøjer.)")
 # Now and then it says one of these instead, which is just as empty
 EMPTY_WORDS = (DONE_WORD, "deteriorden", "detvariorden", "determodtaget", "detordnerjeg", "detgørjeg")
 TAG_LINE = re.compile(r"\b(dette|det|disse oplysninger|oplysningerne|svaret)\s+(er|udgør|erstatter|kan)\s+ikke\s+(erstatte\s+)?(en\s+)?"
@@ -192,6 +198,13 @@ END_CONVERSATION = {
     "name": "end_conversation",
     "description": "End the voice conversation and go back to waiting for the wake word. "
                    "Call it when the user says thanks, goodbye, or that they need nothing more.",
+}
+
+INTRO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "intro.wav")      # make_intro.py records it from intro.txt
+INTRODUCE = {
+    "name": "introduce_yourself",
+    "description": "Play the recording in which you present yourself and everything you can do. Call it, without saying anything "
+                   "first, when the user asks you to introduce or present yourself.",
 }
 
 WEEKDAYS = ["mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørdag", "søndag"]
@@ -337,6 +350,9 @@ class Assistant:
         x = extras or SimpleNamespace()
         self.receiver = getattr(x, "receiver", None)
         self.radio = getattr(x, "radio", None)
+        self.talks = getattr(x, "history", None)         # what was said before
+        if self.talks:
+            self.talks.apart = bool(voices and voices.cfg["low"] and voices.cfg["high"])
         self.taste = getattr(x, "taste", None)
         self.extra_tools = getattr(x, "tools", {})         # tool name -> function(name, args), for the simple lookups
         self.voices = voices
@@ -357,8 +373,13 @@ class Assistant:
         self.connect = connect                             # None: no cloud session, wake word only
         self.history = np.zeros((int(3.2 * RATE), 6), np.float32)
         self.preroll = collections.deque(maxlen=int(1.5 * RATE / CHUNK))
+        self.before = collections.deque(maxlen=int(4 * RATE / CHUNK))      # what woke him, kept to learn from (takes.py)
+        self.woke = None
         self.in_session = False
-        self.force_wake = False                            # the button was pressed: listen without the wake word
+        self.reciting = False                              # a recording is playing, see recite()
+        self.muted = a.muted                         # no sound is used for anything; the button changes it
+        if ring:
+            ring.mute(self.muted)
         self.button = None
         self.seconds = 0.0
         self.quiet_until = 0.0
@@ -372,6 +393,13 @@ class Assistant:
         peak = heard_as = needs = 0
         hushed = -9.0                                      # when a call was last too quiet, to log it once
         for raw in blocks:
+            if self.muted:                                 # thrown away right here, before anything can hear it
+                self.preroll.clear()
+                self.before.clear()
+                self.history[:] = 0
+                self.takes.muted()
+                peak = 0
+                continue
             for mics, up, ref in self.front.feed(raw, rate):
                 self.seconds += CHUNK / RATE
                 self.history = np.concatenate([self.history[CHUNK:], mics])
@@ -385,33 +413,26 @@ class Assistant:
                     if self.listener and not self.player.busy:     # the person's voice, never Jarvis's own
                         self.listener.add(pcm, RATE)
                     if not (self.a.half_duplex and self.player.busy):
-                        self.loop.call_soon_threadsafe(self._offer, pcm)
+                        self.loop.call_soon_threadsafe(self._offer, bytes(len(pcm)) if self.reciting else pcm)
                     continue
                 self.preroll.append(pcm)
+                self.before.append(pcm)
                 if self.takes.block(pcm, mics):
                     self.quiet_until, peak = self.seconds + 2.0, 0
                     continue
                 score, word, need = self.wake.score(pcm, self.front.over_music)
                 if score > peak:
                     peak, heard_as, needs = score, word, need
-                woken = (score > need or self.force_wake) and self.seconds >= self.quiet_until
+                woken = score > need and self.seconds >= self.quiet_until
                 if woken:
                     x = self.history - self.history.mean(axis=0)
                     window = int(1.2 * RATE)
                     level = 20 * np.log10(x[-window:, self.a.mic - 1].std() + 1e-9)
-                    if level < self.a.min_level and not self.force_wake:
+                    if level < self.a.min_level:
                         if self.seconds - hushed > 2:
                             log(f"t={self.seconds:7.2f}s  too quiet to be for me: {word} {score:.2f}  level {level:.0f} dBFS")
                         woken, peak, hushed = False, 0, self.seconds
-                if woken and self.force_wake:              # nobody has said anything yet: no direction, no voice, nothing to send
-                    self.force_wake = False
-                    self.quiet_until = self.seconds + self.a.cooldown
-                    self.preroll.clear()
-                    if self.voices:
-                        self.listener, self.speaker = self.voices.listener(), None
-                    log(f"t={self.seconds:7.2f}s  WAKE button")
-                    self.on_wake(None)
-                elif woken:
+                if woken:
                     self.quiet_until = self.seconds + self.a.cooldown
                     azimuth, confidence = self.srp.estimate(x[-window:], background=x[:-window])
                     led = self.ring.nearest_led(azimuth) if self.ring else "-"
@@ -440,16 +461,37 @@ class Assistant:
                             f"uplink level {loud:.0f} dBFS{voice}")
                     peak = 0
 
+    def watch_tv(self):
+        """Ask the receiver now and then whether the TV is what comes out of it: then it takes more to wake him."""
+        while True:
+            try:
+                st = self.receiver.state()
+                on = self.wake.tv_on if "error" in st else st["on"] and not st["on_music_input"]    # no answer: as it was
+                if on != self.wake.tv_on:
+                    self.wake.tv_on = on
+                    log("the TV is on, so it takes more to wake me" if on else "the TV is off, back to the normal wake word")
+            except Exception as e:                         # never let this stop, it would leave him strict for good
+                log(f"watching the TV: {type(e).__name__}: {e}")
+            time.sleep(20)
+
     def button_loop(self):
-        """The push button on the mic board pulls GPIO26 low. A press does the same as "Hey Jarvis"."""
+        """The push button on the mic board pulls GPIO26 low. A press mutes the mics, the next one turns them on again."""
         try:
             self.button = subprocess.Popen(["gpiomon", "-c", "gpiochip0", "-e", "falling", "-p", "30ms", str(BUTTON_GPIO)],
                                            stdout=subprocess.PIPE, text=True)
         except OSError as e:
             return log(f"no button: {type(e).__name__}: {e}")
         for _ in self.button.stdout:                       # one line for each press
-            if not self.in_session:
-                self.force_wake = True
+            self.press()
+
+    def press(self):
+        if self.ringing:                                   # a bell is only silenced: that must not turn the mics on
+            self.ringing = False
+            return
+        self.muted = not self.muted                        # a conversation that is running ends by itself, see watch()
+        log("muted by the button" if self.muted else "listening again, by the button")
+        if self.ring:
+            self.ring.mute(self.muted)
 
     def on_wake(self, azimuth):
         self.ringing = False                               # "Hey Jarvis" also silences a ringing timer
@@ -458,6 +500,8 @@ class Assistant:
                 self.ring.set("listening", azimuth, hold=4.0)
             return
         self.in_session = True
+        self.woke = b"".join(self.before)
+        self.before.clear()
         self.loop.call_soon_threadsafe(self._start, azimuth, list(self.preroll))
 
     def _offer(self, pcm):
@@ -482,7 +526,12 @@ class Assistant:
         a = self.a
         started = time.monotonic()
         st = SimpleNamespace(last=started, awaiting=False, user_t=0.0, ending=False, ready=False, end_t=0.0,
-                             you="", jarvis="", tokens=None, marks=[], cut=None, held=None, before=0, done=False, silent=None)
+                             you="", jarvis="", tokens=None, marks=[], cut=None, held=None, before=0, done=False, silent=None, lines=[], failed=None, talking=None)
+
+        def note(line, full=None):                         # in the log, and kept for history.py
+            log(line)
+            st.lines.append(f"{time.strftime('%H:%M:%S')}  {full or line}")
+        st.note = note
         self.front.steer(None if a.no_beam else azimuth)
         self.show("listening", azimuth)
         if self.spotify and a.duck > 0:                    # turn the music down while we talk; never wait for it
@@ -492,7 +541,7 @@ class Assistant:
         reason = "error"
         try:
             async with self.connect() as s:
-                log("session open")
+                note("session open")
 
                 async def send():
                     while True:
@@ -509,6 +558,10 @@ class Assistant:
                     while True:
                         await asyncio.sleep(0.1)
                         now = time.monotonic()
+                        if self.muted:
+                            return "muted"
+                        if st.talking and now - st.talking < a.max_talk:
+                            st.last = now                  # the words only come when they are finished: never hang up on them
                         if self.player.busy:
                             st.last = now
                             self.show("speaking")
@@ -539,8 +592,8 @@ class Assistant:
             self.player.flush()
             self.front.steer(None)
             self.quiet_until = self.seconds + 1.5
-            self.in_session = False
-            self.listener = self.speaker = None
+            self.in_session = self.reciting = False
+            who, self.listener, self.speaker = self.speaker, None, None
             if self.spotify:
                 self.spotify.speaker = None
             if self.spotify and a.duck > 0:
@@ -548,7 +601,22 @@ class Assistant:
             if self.radio:
                 self.loop.run_in_executor(None, self.radio_on_again)
             tokens = f", {st.tokens} tokens" if st.tokens else ""
-            log(f"session closed ({reason}) after {time.monotonic() - started:.0f} s{tokens}")
+            note(f"session closed ({reason}) after {time.monotonic() - started:.0f} s{tokens}")
+            at = time.time() - (time.monotonic() - started)    # the clock may have been wrong when it began, right after power on
+            if self.talks:
+                try:
+                    self.talks.add(at, who, st.lines)
+                except OSError as e:
+                    log(f"could not keep the conversation: {e}")
+            if self.woke and reason != "error":            # after an error nobody knows if it was a real call
+                self.loop.run_in_executor(None, self.keep_wake, self.woke, at, bool(st.tokens))
+            self.woke = None
+
+    def keep_wake(self, sound, at, talked):
+        try:
+            log(f"kept what woke him: {keep_wake(sound, at, talked)}")
+        except OSError as e:
+            log(f"could not keep what woke him: {e}")
 
     def radio_on_again(self):
         problem = self.radio.carry_on()
@@ -583,8 +651,53 @@ class Assistant:
         if held:
             self.player.play(bytes(held))
 
+    def recite(self, path):
+        """Play a recording. The mics are left out meanwhile, or he might answer his own voice. The button stops it."""
+        import wave
+        self.reciting = True
+        with wave.open(path) as w:
+            while piece := w.readframes(OUTPUT_RATE // 2):
+                self.player.play(piece)
+        self.player.end_of_turn()
+
+    async def present(self):
+        """The presentation without a conversation: the recording, with the light he has when he speaks."""
+        if self.muted or self.in_session or not os.path.exists(INTRO):
+            return log("no presentation: " + ("he is muted, press the button first" if self.muted else
+                                              "he is in a conversation" if self.in_session else "make_intro.py has not been run"))
+        self.in_session = True                             # nothing wakes him meanwhile
+        log("presenting himself")
+        try:
+            if self.spotify and self.a.duck > 0:
+                self.loop.run_in_executor(None, self.spotify.duck, self.a.duck)
+            if self.radio:
+                self.radio.hush()
+            self.show("speaking")
+            self.recite(INTRO)
+            while self.player.busy and not self.muted:
+                await asyncio.sleep(0.1)
+        finally:
+            self.player.flush()
+            self.quiet_until = self.seconds + 1.5
+            self.in_session = self.reciting = False
+            self.show("idle")
+            if self.spotify and self.a.duck > 0:
+                self.loop.run_in_executor(None, self.spotify.unduck)
+            if self.radio:
+                self.loop.run_in_executor(None, self.radio_on_again)
+            log("presentation over")
+
+    def start_presenting(self):
+        if self.task is None or self.task.done():
+            self.task = asyncio.create_task(self.present())
+
     async def handle(self, m, s, st, types):
         now = time.monotonic()
+        if self.reciting:
+            return
+        if m.voice_activity and m.voice_activity.voice_activity_type:
+            st.talking = now if m.voice_activity.voice_activity_type == types.VoiceActivityType.ACTIVITY_START else None
+            st.last = now
         sc = m.server_content
         if sc:
             if sc.interrupted:
@@ -618,7 +731,12 @@ class Assistant:
                         log(f"cut the closing advice line from the audio at {at / (OUTPUT_RATE * 2):.1f} s")
             if sc.turn_complete or sc.interrupted:
                 if sc.turn_complete:
-                    if st.held is not None and says_nothing(st.jarvis[st.before:], True):
+                    if st.failed and st.held is not None and says_nothing(st.jarvis[st.before:], True):
+                        log("said it was done, but it failed: asking him to say so")
+                        await s.send_client_content(turns=types.Content(role="user", parts=[types.Part(
+                            text=NOT_DONE.format(st.failed))]), turn_complete=True)
+                        st.held, st.failed, st.last = bytearray(), None, now       # only once
+                    elif st.held is not None and says_nothing(st.jarvis[st.before:], True):
                         st.held, st.done = None, True      # did as told: no words, and the music back up at once
                     elif st.held:
                         self.say_held(st)                  # a short answer
@@ -628,18 +746,18 @@ class Assistant:
                     st.ready = st.ending
                 if self.a.transcripts:
                     if st.you.strip():
-                        log(f"you:    {st.you.strip()}")
+                        st.note(f"you:    {st.you.strip()}")
                     said = st.jarvis if st.cut is None else st.jarvis[:st.cut]
                     if said.strip():
-                        log(f"jarvis: {said.strip()}")
+                        st.note(f"jarvis: {said.strip()}")
                 st.you = st.jarvis = ""
                 st.before = 0
                 st.marks, st.cut = [], None
         if m.tool_call:
-            responses = []
+            responses, st.failed = [], None
             for fc in m.tool_call.function_calls or []:
                 args = dict(fc.args or {})
-                log(f"tool call: {fc.name}({json.dumps(args, ensure_ascii=False)})")
+                st.note(f"tool call: {fc.name}({json.dumps(args, ensure_ascii=False)})")
                 if self.listener:                          # by now the whole request has been heard
                     name, note = self.listener.who()
                     if name != self.speaker:
@@ -647,7 +765,13 @@ class Assistant:
                     self.speaker = name
                     if self.spotify:
                         self.spotify.speaker = name
-                if fc.name == "end_conversation":
+                if self.talks:
+                    self.talks.speaker = self.speaker      # everybody only gets their own conversations
+                if fc.name == "introduce_yourself":
+                    self.recite(INTRO)                     # nothing to add to it: the conversation ends when it has played
+                    st.ending, st.ready, st.end_t = True, True, now
+                    result = {"result": "it is playing now, say nothing"}
+                elif fc.name == "end_conversation":
                     st.ending, st.end_t = True, now
                     result = {"result": "ok"}
                 elif self.memory and fc.name in ("remember", "forget"):
@@ -678,8 +802,11 @@ class Assistant:
                 if fc.name in ("play_music", "play_radio"):
                     await asyncio.to_thread(self.after_play, fc.name, result)
                 if fc.name != "end_conversation":
-                    log(f"tool result: {json.dumps(result, ensure_ascii=False)[:300]}")
+                    text = json.dumps(result, ensure_ascii=False)
+                    st.note(f"tool result: {text[:300]}", f"tool result: {text}")
                 st.last = time.monotonic()
+                if isinstance(result, dict) and result.get("error"):
+                    st.failed = str(result["error"])[:200]
                 responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response=result))
             await s.send_tool_response(function_responses=responses)
             st.held, st.before, st.silent = bytearray(), len(st.jarvis), None
@@ -690,7 +817,7 @@ class Assistant:
             st.tokens = m.usage_metadata.total_token_count
 
     async def ring_when_due(self):
-        """Sound the chime when a timer or alarm is due, until "Hey Jarvis" or --ring-time has passed."""
+        """Sound the chime when a timer or alarm is due, until "Hey Jarvis", the button or --ring-time has passed."""
         while True:
             await asyncio.sleep(0.5)
             if not self.timers or self.in_session:         # one that comes due mid-conversation rings right after it
@@ -709,7 +836,7 @@ class Assistant:
                     self.player.end_of_turn()
                     next_chime = time.monotonic() + 3.0
                 await asyncio.sleep(0.1)
-            log("ringing stopped by the wake word" if not self.ringing or self.in_session else "ringing stopped by itself")
+            log("ringing stopped by the wake word or the button" if not self.ringing or self.in_session else "ringing stopped by itself")
             if not self.in_session:                        # otherwise the conversation brings the music back when it ends
                 self.player.flush()
                 self.show("idle")
@@ -721,7 +848,8 @@ class Assistant:
         self.loop = asyncio.get_running_loop()
         self.uplink = asyncio.Queue()
         stop = asyncio.Event()
-        self.loop.add_signal_handler(signal.SIGUSR1, lambda: setattr(self, "force_wake", True))
+        self.loop.add_signal_handler(signal.SIGUSR1, self.press)
+        self.loop.add_signal_handler(signal.SIGUSR2, self.start_presenting)
         for sig in (signal.SIGTERM, signal.SIGINT):
             self.loop.add_signal_handler(sig, stop.set)
 
@@ -734,6 +862,8 @@ class Assistant:
 
         threading.Thread(target=audio, daemon=True).start()
         threading.Thread(target=self.button_loop, daemon=True).start()
+        if self.receiver:
+            threading.Thread(target=self.watch_tv, daemon=True).start()
         ringer = asyncio.create_task(self.ring_when_due())
         await stop.wait()
         ringer.cancel()
@@ -770,6 +900,8 @@ def live_config(a, memory=None, timers=None, ticktick=None, speaker=None, extras
     for part, declarations, text in getattr(x, "parts", []):
         functions += declarations
         prompt += text
+    if getattr(x, "history", None):
+        prompt += x.history.for_prompt(speaker)
     favourites = x.taste.for_prompt() if getattr(x, "taste", None) and not a.no_music else ""
     if favourites:
         prompt += PROMPT_TASTE.format(favourites=favourites)
@@ -805,7 +937,8 @@ def live_config(a, memory=None, timers=None, ticktick=None, speaker=None, extras
         listen_for = ["Jarvis", "receiveren"] + (list(x.radio.stations) if x.radio else []) + x.vocabulary()
     config = {"response_modalities": ["AUDIO"], "system_instruction": prompt, "tools": tools,
               "input_audio_transcription": {"custom_vocabulary": listen_for} if listen_for else {},
-              "output_audio_transcription": {}}
+              "output_audio_transcription": {},
+              "realtime_input_config": {"automatic_activity_detection": {"silence_duration_ms": round(a.pause * 1000)}}}
     speech = {}
     if a.voice:
         speech["voice_config"] = {"prebuilt_voice_config": {"voice_name": a.voice}}
@@ -819,10 +952,16 @@ def live_config(a, memory=None, timers=None, ticktick=None, speaker=None, extras
 def build_extras(a, spotify=None):
     """The optional parts: each one brings its tools and its lines for the prompt, and is left out when it is
     not set up (no receiver address, no Jellyfin key) or named in --skip."""
-    x = SimpleNamespace(parts=[], tools={}, receiver=None, radio=None, taste=None, care=[], vocabulary=None, nemlig=None)
+    x = SimpleNamespace(parts=[], tools={}, receiver=None, radio=None, taste=None, care=[], vocabulary=None, nemlig=None, history=None)
     skip = set(a.skip)
+    if "history" not in skip and a.transcripts:
+        x.history = history_tools.History()
+        x.parts.append(("history", history_tools.DECLARATIONS, history_tools.PROMPT))
+        x.tools["past_conversations"] = x.history.call
     if "names" not in skip and spotify and not a.no_music:
         x.vocabulary = spotify.vocabulary
+    if os.path.exists(INTRO):
+        x.parts.append(("intro", [INTRODUCE], ""))
     if "news" not in skip:
         x.parts.append(("news", news_tools.DECLARATIONS, PROMPT_NEWS))
         x.tools["get_news"] = news_tools.call
@@ -889,21 +1028,26 @@ def parse_args(argv=None):
     p.add_argument("--web-search", action="store_true", help="let the model look things up with Google Search")
     p.add_argument("--no-music", action="store_true", help="leave out the Spotify tools")
     p.add_argument("--no-memory", action="store_true", help="no long-term memory: nothing is read or saved")
+    p.add_argument("--no-learning", action="store_true", help="do not look back at the day's conversations at night (learn.py)")
     p.add_argument("--no-timers", action="store_true", help="leave out timers and alarms")
     p.add_argument("--no-ticktick", action="store_true", help="leave out the TickTick tools")
     p.add_argument("--no-voices", action="store_true", help="do not guess who is speaking from the pitch of the voice")
-    p.add_argument("--skip", nargs="*", default=[], choices=["news", "radio", "lookup", "receiver", "media", "taste", "care", "names", "nemlig"],
+    p.add_argument("--skip", nargs="*", default=[], choices=["news", "radio", "lookup", "receiver", "media", "taste", "care", "names", "nemlig", "history"],
                    help="leave these parts out")
     p.add_argument("--ring-time", type=float, default=90.0, help="seconds a timer or alarm rings if nobody stops it")
     p.add_argument("--duck", type=int, default=22, metavar="POINTS",
                    help="how far the music volume (0..100) is turned down during a conversation; 0 leaves it alone")
     p.add_argument("--volume", type=float, default=1.0, help="software volume of the assistant's voice, 0..1")
     p.add_argument("--idle-timeout", type=float, default=8.0, help="seconds of silence before the session closes")
+    p.add_argument("--pause", type=float, default=1.6,
+                   help="seconds of silence before he takes it that somebody has finished; every answer comes that much later")
+    p.add_argument("--max-talk", type=float, default=45.0, help="seconds somebody can talk in one go before it is taken for the TV")
     p.add_argument("--max-session", type=float, default=600.0)
     p.add_argument("--no-transcripts", dest="transcripts", action="store_false", help="do not log what was said")
     p.add_argument("--led-offset", type=float, default=0.0, help="azimuth in degrees where LED 0 sits")
     p.add_argument("--led-reverse", action="store_true", help="LED numbers run clockwise")
     p.add_argument("--no-leds", action="store_true")
+    p.add_argument("--muted", action="store_true", help="start with the mics off, until the button is pressed")
     p.add_argument("--verbose", action="store_true", help="print the peak wake word score every 2 s")
     a = p.parse_args(argv)
     if a.mic in a.without_mics:
@@ -944,7 +1088,10 @@ def main():
         ring = Ring(a.led_offset, a.led_reverse)
         ring.start()
     assistant = Assistant(a, connect, ring, spotify, memory, timers, ticktick, voices, extras)
-    log(f"listening for {', '.join(f'{n} ({t:g})' for n, t, _ in assistant.wake.models)}; cloud session: {a.cloud_model if connect else 'OFF, no API key found'}")
+    if connect and memory and a.transcripts and not a.no_learning:
+        learn.keep_learning(memory, lambda: live_config(a, memory, timers, ticktick, extras=extras).system_instruction,
+                            lambda: assistant.in_session, log)
+    log(f"{'muted, press the button. Then ' if assistant.muted else ''}listening for {', '.join(f'{n} ({t:g})' for n, t, _ in assistant.wake.models)}; cloud session: {a.cloud_model if connect else 'OFF, no API key found'}")
     try:
         asyncio.run(assistant.run())
     finally:

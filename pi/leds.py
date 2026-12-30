@@ -6,6 +6,7 @@ Runs as the normal user (groups spi + gpio), no sudo:
     python3 ~/src/leds.py comet              # a dot with a fading tail, colour drifts
     python3 ~/src/leds.py aurora             # slow waves of green, cyan and violet
     python3 ~/src/leds.py ember              # an orange glow that slowly turns, with one red light (the assistant's idle look)
+    python3 ~/src/leds.py muted              # purple that fades to black and back (the mics are off)
     python3 ~/src/leds.py spinbow            # rotating rainbow
     python3 ~/src/leds.py breathe 0 80 255   # whole ring pulsing in one colour (R G B)
     python3 ~/src/leds.py rainbow            # still rainbow, stays on
@@ -116,12 +117,18 @@ def spinbow(t):
     return [hsv(i / NUM_LEDS - t * 0.35) for i in range(NUM_LEDS)]
 
 
+def muted(t):
+    """Purple that slowly fades to black and back: the mics are off."""
+    k = (0.5 + 0.5 * math.cos(t * 2 * math.pi / 5.0)) ** 2
+    return [(int(150 * k), 0, int(255 * k))] * NUM_LEDS
+
+
 def breathe(t, rgb=(0, 80, 255)):
     k = (0.5 - 0.5 * math.cos(t * 2 * math.pi / 3.5)) ** 2 * 0.97 + 0.03
     return [tuple(int(c * k) for c in rgb)] * NUM_LEDS
 
 
-ANIMATIONS = {"comet": comet, "aurora": aurora, "ember": ember, "spinbow": spinbow, "breathe": breathe}
+ANIMATIONS = {"comet": comet, "aurora": aurora, "ember": ember, "muted": muted, "spinbow": spinbow, "breathe": breathe}
 
 
 def demo(t, each=12.0, fade=1.5):
@@ -139,6 +146,7 @@ class Ring(threading.Thread):
     """The ring as the assistant's status light.
 
     idle: a dim orange glow that slowly turns, with one redder light going round at its own pace.
+    muted: purple that slowly fades to black and back, in place of idle.
     listening: light runs in from the far side and gathers into an arc pointing at the person, white-hot
         in the middle with coloured flanks; it widens with their voice while waves in the opposite
         colours flow round the ring into it. All colours drift slowly through the spectrum.
@@ -158,6 +166,7 @@ class Ring(threading.Thread):
         power(True)
         self.angles = [(offset_deg + (-1 if reverse else 1) * i * 360 / NUM_LEDS) % 360 for i in range(NUM_LEDS)]
         self.state, self.azimuth, self.since, self.hold = "idle", 0.0, time.monotonic(), None
+        self.muted = None                                  # when the mics were turned off, or None
         self.level = 0.0                                   # 0..1, set by the player while speaking
         self.mic = 0.0                                     # 0..1, the person's voice level while listening
         self.voice = self.ear = 0.0                        # the two levels, smoothed for the eye
@@ -168,6 +177,9 @@ class Ring(threading.Thread):
             self.azimuth = azimuth
         if state != self.state or hold:
             self.state, self.since, self.hold = state, time.monotonic(), hold
+
+    def mute(self, on):
+        self.muted = time.monotonic() if on else None
 
     def nearest_led(self, azimuth):
         return min(range(NUM_LEDS), key=lambda i: abs((self.angles[i] - azimuth + 180) % 360 - 180))
@@ -219,7 +231,8 @@ class Ring(threading.Thread):
         if self.state == "error":
             k = 0.5 + 0.5 * math.sin(age * 10)
             return [(int(255 * k), 0, 0)] * NUM_LEDS, 8
-        return ember(now), 2
+        since = self.muted
+        return (ember(now), 2) if since is None else (muted(now - since), 4)
 
     def run(self):
         while self.running:

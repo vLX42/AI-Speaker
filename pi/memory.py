@@ -3,7 +3,7 @@
 The notes are put into the system prompt at the start of every session, and the
 model adds to them itself (tool `remember`) when it learns something lasting:
 a preference, a correction, what a household phrase means. `forget` removes one.
-The file is ~/jarvis/memory.json and can be read and edited by hand.
+learn.py adds lessons of its own at night, marked "learned". The file is ~/jarvis/memory.json and can be read and edited by hand.
 """
 import difflib
 import json
@@ -78,7 +78,7 @@ class Memory:
         return {"removed": True, "note": hit["note"]}
 
     def for_prompt(self):
-        return "\n".join(f"- {n['note']} ({n['when']})" for n in self.notes[-IN_PROMPT:])
+        return "\n".join(f"- {n['note']} ({n['when']}{', selv lært' if n.get('learned') else ''})" for n in self.notes[-IN_PROMPT:])
 
     def call(self, name, args):
         try:

@@ -12,6 +12,7 @@ import collections
 import os
 import queue
 import subprocess
+import sys
 import threading
 import time
 import wave
@@ -171,13 +172,25 @@ class WakeWord:
     needs one, however sure it is: a song scored 0.99 on jarvis_v1.
 
     With a check trained on the voices of this house (train_wake.py makes it), that and the first model decide together
-    instead: what one is unsure of, the other can settle."""
+    instead: what one is unsure of, the other can settle. But the check only learned what the TV sounds like, so it likes
+    all ordinary talk in Danish a bit. It cannot wake him when the first model hears next to nothing (ALONE).
+
+    LiveKit's own "hey jarvis" model has the last word when it is there: talk that fools the first two rarely sounds like
+    the name to that one too, so it only has to have heard a trace of it (AGREE). With the TV on it takes more
+    (AGREE_TV): two films that got him to 0.95 and 0.92 on the first model had 0.11 there. Real calls that day had 0.19
+    or more. On the 62 recorded calls it costs 5, so it is not for all day."""
 
     SURE, HINT = 0.5, 0.02
+    ALONE = 0.3                                           # what the first model has to say by itself, whatever the check says
     CHECK = "~/jarvis/wake/house.npz"
+    LIMIT = 0.55                                          # how sure the first model and the check have to be together
+    AGREE = 0.1                                           # what LiveKit has to have heard within the last 0.8 s
+    AGREE_TV = 0.2                                        # the same while the TV is on
+    LIVEKIT = "~/jarvis/livekit"                          # hey_jarvis.onnx, and lib/ with livekit-wakeword and onnxruntime
 
     def __init__(self, models=("hey_jarvis",), threshold=0.5):
         self.models = []                                   # name, threshold, detector
+        self.tv_on = False                                 # kept up to date by the assistant, see watch_tv()
         for spec in [models] if isinstance(models, str) else models:
             model, _, own = spec.partition(":")
             path = os.path.expanduser(model)
@@ -199,8 +212,27 @@ class WakeWord:
                 self.check = {k: f[k] for k in ("weights", "bias", "sure")}
             self.heard = np.zeros((self.check["weights"].size // 96, 96), np.float32)   # the last 1.3 s, as the models see it
             log("the wake word is checked against the voices of this house")
+        self.livekit = self.load_livekit() if self.check else None
         self.recent = collections.deque(maxlen=round(RATE / CHUNK))   # the last second of scores
         self.score(bytes(CHUNK * 2))          # the feature model starts with 8 s of silence to chew through
+
+    def load_livekit(self):
+        folder = os.path.expanduser(self.LIVEKIT)
+        if not os.path.exists(folder + "/hey_jarvis.onnx"):
+            return None
+        sys.path.append(folder + "/lib")
+        try:
+            import onnxruntime
+            from livekit.wakeword import WakeWordModel
+            o = onnxruntime.SessionOptions()               # one thread that sleeps when it waits, there is plenty of time
+            o.intra_op_num_threads = o.inter_op_num_threads = 1
+            o.add_session_config_entry("session.intra_op.allow_spinning", "0")
+            model = WakeWordModel(models=[folder + "/hey_jarvis.onnx"], sess_options=o)
+        except Exception as e:                             # he can do without it
+            log(f"no second opinion on the wake word: {type(e).__name__}: {e}")
+            return None
+        log("LiveKit has to agree on the wake word")
+        return model
 
     def score(self, pcm, over_music=False):
         """16 kHz mono int16 bytes in; out comes (score, name, threshold) of the model that is closest to triggering,
@@ -213,6 +245,8 @@ class WakeWord:
                 for prob in oww.process_streaming(emb):
                     best[name] = max(best[name], float(prob))
         self.recent.append(best)
+        if self.livekit:
+            best["livekit"] = self.livekit.predict(np.frombuffer(pcm, np.int16))["hey_jarvis"]
         if self.check:
             best["house"] = float(self.heard.ravel() @ self.check["weights"] + self.check["bias"])
             return self.checked(over_music)
@@ -231,14 +265,22 @@ class WakeWord:
 
     def checked(self, over_music):
         """The same answer as score(), when there is a trained check: how sure the first model is and what the check says,
-        added up. The two may peak a moment apart, so both get 0.3 s. Comes out as 0 to 1, with 0.5 as the limit."""
+        added up. The two may peak a moment apart, so both get 0.3 s. Comes out as 0 to 1, with LIMIT as the limit."""
         name = self.models[0][0]
         last = list(self.recent)[-4:]
         p = min(max(max(r[name] for r in last), 1e-4), 1 - 1e-4)
         total = np.log(p / (1 - p)) + max(r["house"] for r in last) - self.check["sure"]
-        score, need = float(1 / (1 + np.exp(-total))), 0.5
-        if over_music and max(r[n] for r in self.recent for n in r if n not in (name, "house")) < self.HINT:
+        score, need = float(1 / (1 + np.exp(-total))), self.LIMIT
+        if over_music and max(r[n] for r in self.recent for n in r if n not in (name, "house", "livekit")) < self.HINT:
             need = 1.0                                     # it was not trained on singing
+        if p < self.ALONE:
+            need = 1.0
+        heard = f"{name}({p:.2f})+house"
+        if self.livekit:
+            agrees = max(r["livekit"] for r in list(self.recent)[-10:])
+            heard += f"+livekit({agrees:.2f})"
+            if agrees < (self.AGREE_TV if self.tv_on else self.AGREE):
+                need = 1.0
         if score > need:
-            self.recent.clear()
-        return score, name + "+house", need
+            self.recent.clear()                            # but never reset LiveKit: it then missed 6 more of 62 calls
+        return score, heard, need

@@ -135,7 +135,7 @@ if (document.querySelector("main").dataset.inside === "record") {
     } else if (was === "recording" || asked && now.age < (Date.now() - asked) / 1000) {
       asked = 0;
       if (now.state === "saved") tell(`Saved, ${time(now.length)}`);
-      else tell(now.state === "full" ? "The speaker's memory card is almost full" : "It stopped by itself. Try again", true);
+      else tell(now.state === "full" ? "The speaker's memory card is almost full" : now.state === "muted" ? "His microphones are off. Press the button on top of him first" : "It stopped by itself. Try again", true);
     } else if (waiting) tell(now.talking ? "He is talking, it starts right after" : "Starting");
     else if (asked) { asked = 0; tell("Jarvis does not answer. Try again in a moment", true); }
     was = now.state;

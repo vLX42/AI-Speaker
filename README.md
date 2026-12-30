@@ -15,7 +15,7 @@ on this page are renders of the model, not photos.
 
 150 mm wide, 172 mm tall, black PLA with a clear ring over the 12 LEDs. The ring glows orange when
 nobody is talking to it, and shows where it hears you from when you do. The button with the microphone on
-top is press to talk, for when you do not feel like saying its name.
+top turns the mics off and on. While they are off, the ring slowly fades between purple and black.
 
 | From above | Back | Below |
 |---|---|---|
@@ -47,7 +47,7 @@ for a 2 inch speaker: [`case/out/print/`](case/out/print/). Each part already li
 | [`lid.stl`](case/out_4inch/print/lid.stl) | black | The top, with the mic holes |
 | [`mic_bracket.stl`](case/out_4inch/print/mic_bracket.stl) | black | Holds the mic board up against the lid's O-rings |
 | [`lock_ring.stl`](case/out_4inch/print/lock_ring.stl) | black | Twists in under the lid and holds the bracket, no screws |
-| [`button.stl`](case/out_4inch/print/button.stl) | black | The press to talk button |
+| [`button.stl`](case/out_4inch/print/button.stl) | black | The mute button |
 | [`light_ring.stl`](case/out_4inch/print/light_ring.stl) | clear | The ring over the LEDs |
 
 For CAD there is a [STEP file](case/out_4inch/jarvis_case.step) with everything assembled. Sizes, print settings, screws and
@@ -66,6 +66,8 @@ assembly order: [case/README.md](case/README.md). Make it airtight: one round of
 - **Hears you over the music.** It gets a copy of what goes out over HDMI and subtracts that from what the mics hear.
   With the music louder than the voice it hears about 32 of 48 test calls (computer voices). Without it that was 11 of 24, and 1 of 9 over very loud music.
   When the sound was mostly music, two wake word models have to agree, so a song does not wake it so easily.
+- **Mute button.** Muted, the sound is thrown away before anything on the Pi hears it, and a running conversation ends. It is done in
+  software, the mics keep their power. It listens after every start; `--muted` starts it with the mics off. Alarms still ring, and the button stops them.
 - **Only listens to the room it is in.** A wake word much quieter than a real call (`--min-level`, -52 dBFS) is talk from further away and
   is ignored. It was -45, until that shut out quiet calls in the evening.
 - **Music.** The Pi is also a Spotify speaker (go-librespot) with HDMI out to a receiver. Jarvis
@@ -94,7 +96,15 @@ assembly order: [case/README.md](case/README.md). Make it airtight: one round of
   about offers, a changed price or a clearly cheaper one. It only fills the basket. It can't order or pay, you do that
   yourself. Uses [handle-mcp](https://github.com/NJohansen/handle-mcp), which is unofficial, so it can break if nemlig
   changes their site.
+- **Presents himself.** Say "præsenter dig selv" and he plays a recording of himself reading `intro.txt`. Change the
+  text and run `make_intro.py` to record it again. The button stops it. To film it, start
+  it with `kill -USR2 $(cat /tmp/leds.pid)` on the Pi.
 - **Memory.** A plain local file of short notes it writes itself when it learns something lasting.
+- **Learns from its mistakes.** Once a night, or at the first quiet moment after a night it was off, it reads the day's conversations again and
+  notes what to do differently. First real one: asked for something "munter" (cheerful) it had played the album "Mutter" by Rammstein. The
+  idea is from [Hermes Agent](https://github.com/NousResearch/hermes-agent). A lesson has to quote something you said, there is room for
+  25, and it never changes your own notes or its code. Ask "hvad har du lært?" or say "glem det". `--no-learning` turns it off. What a note
+  can't fix ends up in `~/jarvis/improve.md`. It sends the text of the day's conversations to Google's text model, about 17,000 tokens for a busy day.
 
 ## Hardware
 
@@ -158,7 +168,26 @@ Optional extras:
 - **Teaching it your voices.** `venv/bin/python train_wake.py --save` trains a small check on those recordings (4 minutes on the Pi) that decides
   together with the general wake word model. It first tests itself on calls it has not seen and prints how many it hears. Here, two people
   saying "Hej Jarvis" went from 13 of 26 and 26 of 36 calls to 21 of 26 and 33 of 36, with no false wakes in 17 minutes of TV and talk. The
+  general model has to be at least 30% sure by itself. The check once only knew the TV, not our own chatting, and he woke up from that. So
+  record some normal talk under "TV and talk" too. The
   recordings and the result (`wake/house.npz`) stay on the Pi. Delete that file to go back.
+- **A second opinion on the wake word.** With the check above in place, LiveKit's own model can have the last word. Put
+  `hey_jarvis.onnx` from [livekit-wakeword v2.2.0](https://github.com/livekit/livekit-wakeword/releases/tag/v2.2.0) in `~/jarvis/livekit`
+  and run `venv/bin/pip install --no-deps --target ~/jarvis/livekit/lib livekit-wakeword onnxruntime`. In our recordings it cost one of
+  the 49 calls he heard before, and with everything set far too eager it cut 12 false wakes to 1. It takes 11 ms of every 80. Delete the folder to go back.
+- **Stricter when the TV is on.** A film with a Jarvis in it woke him twice in one evening. The receiver tells when the TV is on, and then LiveKit's
+  model has to be surer. That stopped both film clips and kept 19 of 20 other wake-ups from the same day. Needs the receiver and the second opinion above.
+- **Time to think.** You can pause for a second and a half in the middle of a sentence before he answers (`--pause`, 1.6 s). Shorter makes him
+  quicker and ruder: at Google's own setting he answers 0.9 s sooner. He never hangs up while somebody is talking, for up to 45 s (`--max-talk`).
+- **Earlier conversations.** Every conversation starts from nothing in the cloud, so he keeps his own short copy in `~/jarvis/conversations.jsonl`
+  on the Pi: when, who it sounded like, what was said and done. He looks things up there when you ask what you talked about or what he put in
+  the basket, and for 15 minutes he knows the last conversation by himself, so "add milk too" works. What he read from your lists is left
+  out, and so is any line with a password in it. The newest 1000 are kept. `--skip history` turns it off.
+  With both voices named, everybody only gets their own conversations: ask what somebody else talked with him about, and he says you have to ask
+  them. He tells voices apart by pitch, so that is a courtesy and not a lock.
+- **What woke him.** Every time he wakes up, the 4 seconds before it are kept in `~/jarvis/training/wakes`, with `_talk` in the name when
+  somebody then talked with him and `_empty` when nobody did. The empty ones show what fools him. Nothing of the conversation itself is
+  kept there, the files stay on the Pi, and only the newest 300 are kept.
 - **Hearing you over HDMI music:** build `~/jarvis/player/tap/jarvis_tap.c` (the command is at the top of it), add
   `tap/asoundrc` to `~/.asoundrc` and set `audio_device: "music"` in `player/config.yml`. It does not help against the TV's sound.
 - **A bouncing logo on the TV:** the Pi's HDMI picture is a login text that never moves, which is bad for an OLED.
@@ -198,7 +227,8 @@ Not yet:
 Good to know:
 
 - It is built for my living room: one Pi, Danish, a Pioneer receiver. Expect to change things.
-- Put a heatsink on the Pi. In the closed case mine runs at 74 to 76 C and has slowed itself down from the heat.
+- In the closed case my Pi ran at 74 to 76 C and slowed itself down from the heat. Running it at 1000 MHz made it only 4
+  degrees cooler and clearly harder to talk to. `sudo bash ~/jarvis/cool-cpu.sh` limits it to 1400 MHz instead of 1500: 72 C after eight hours.
 - The speaker's sizes were read off photos with a ruler in them, good to about a millimetre. Print `fit_test.stl` first, it takes ten
   minutes.
 - The play and skip buttons on the receiver's remote do not control Spotify. The receiver tells the network nothing about them, and
